@@ -1,0 +1,32 @@
+# ---- Build output ----
+# Trailing slash + no leading slash: matches at any depth, so every module's
+# build/ and .gradle/ is covered, and so is spike/probe/.
+.gradle/
+build/
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# ---- Machine-local config ----
+# Written by AGP, holds this host's SDK path. Never shared.
+local.properties
+
+# ---- IDE ----
+# No .idea/*.xml is kept: nothing here depends on IDE state, and the files
+# churn on every Studio upgrade.
+.idea/
+*.iml
+*.hprof
+
+# ---- OS / editor noise ----
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.swo
+*.bak
+*.orig
+
+# ---- Logs ----
+*.log

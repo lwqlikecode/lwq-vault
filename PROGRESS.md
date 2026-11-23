@@ -1,0 +1,541 @@
+# 进度日志
+
+> **约定：每做完一轮就追加一条，最新的放最上面。**
+> 每条只写四件事：做了什么、产物、怎么验的、遗留什么。不写过程流水账。
+
+---
+
+## 2026-11-23 · 第 24 轮｜液态玻璃接入（Miuix 悬浮底栏）
+
+**做了什么**
+先摸清 `top.yukonga.miuix.kmp:miuix-blur:0.9.4` 的真实能力再决定路线，然后接上：
+
+- 结论：它不是一个模糊 Modifier，是一整套 backdrop 玻璃底座——`rememberLayerBackdrop` + `Modifier.layerBackdrop` 把内容录进 `GraphicsLayer`，`Modifier.drawBackdrop` 按相对布局坐标反向采样后跑 `RenderEffect` 链（自适应降采样高斯、kernel 溢出 padding、跨降采样级别 crossfade、抗 banding 噪声），另有 `highlight/*` 玻璃描边高光（`GlassStrokeSmall/Middle/Big` × 明暗）和 `sensor/DeviceTilt` 陀螺仪倾斜光。**接官方，不自研**：这些细节逐个都会错，自研等于重写 4700 行拿一个更差的子集。
+- designsystem 新增 `glass/LwqGlass.kt`：`LwqGlassSupport`（能力判定）、`rememberLwqGlassController()`、`Modifier.lwqGlassSource()`（内容容器录制）、`Modifier.lwqGlassSurface()`（浮层采样+模糊+染色+描边）。
+- 悬浮胶囊接上玻璃：`LwqNavigationBar` 加 `glass` 参数，Miuix `FloatingNavigationBar` 分支把 `drawBackdrop` 通过 `modifier` 注入。
+- 主题设置页加「启用模糊」开关（主标题+副标题+右侧 Switch），`LwqSettingsStore.glassEnabled` 持久化，`LwqSwitch/ LwqSwitchRow` 加 `enabled` 支持禁用态。
+- 默认值 **关**。理由见下「决策」。
+
+**产物**
+`core/designsystem/.../glass/LwqGlass.kt`（新增）、`navigation/LwqNavBar.kt`、`components/LwqSettings.kt`、`settings/LwqSettingsStore.kt`、`core/designsystem/build.gradle.kts`、`core/designsystem/src/main/AndroidManifest.xml`、`gradle/libs.versions.toml`、`feature/settings/.../SettingsFeature.kt`、`app/.../BaokuApp.kt`。
+
+**决策：默认关**
+模糊是一条全新的每帧 GPU 路径（录制内容层→模糊→合成），第 23 轮验收过的基线是纯色胶囊。默认开等于把所有设备推上一条还没人盯过滚动性能的路径，同时抹掉可对照的旧观感。opt-in 让旧渲染只隔一个开关，也让这一版对"已验证什么"保持诚实。
+
+**怎么验的**（真机 9f0b9bce / Android 17）
+用 `wm size 1120x1100` 临时压高度让内容溢出、可滚到胶囊下方（验完 `wm size reset`，已确认回到 `Physical size: 1120x2436`）：
+
+1. Miuix + 深色，开/关各截一图：开→胶囊压住「WebDAV 云同步」卡片时左半边透出被虚化的「Web」「M5：」字样；关→同一位置胶囊是纯色不透明，文字被完全挡住。
+2. `input motionevent DOWN/MOVE×3` 分步拖动、**按住期间**截图：胶囊下透出的内容从「WebDAV」变成「提醒策略」，说明滚动时是实时跟随采样而不是静止快照。
+3. Miuix + 浅色：白色磨砂胶囊压在白色卡片上，「提醒」「重复规则」透过胶囊虚化可见，没有"白压白看不见"。
+4. Material 3 + 浅色：`启用模糊` 开关为禁用态（轨道灰 vs 上面蓝色），副标题自动变「仅 MIUIX 引擎支持液态玻璃」；返回后悬浮胶囊是纯色不透明，玻璃零介入。
+5. 持久化：`run-as com.lwq.baoku cat .../lwq_settings.xml` 读到 `glass_enabled=true/false` 跟随开关。
+6. 关掉「启用悬浮底栏」但**保持模糊开启**、重装后再验一遍：底栏是全宽纯色 + 分隔线，玻璃零介入、无崩溃。controller 的 `enabled` 里带了 `&& floating`，贴合态连内容层都不录制。
+7. 全程 `logcat`：无 FATAL、无 ANR。
+
+**验证环境复原**：`wm size` 已 `reset` 回 `Physical size: 1120x2436`，`animator_duration_scale` 全程未动（=1）。设备最终状态：Miuix + 深色 + 悬浮底栏 + 模糊开。
+
+**踩到的新坑**
+1. **`miuix-blur-android` 的 AAR 自己声明 `minSdkVersion="33"`**（`miuix-ui` 和 `miuix-shader` 都是 24），本工程 minSdk 26 会撞 manifest merger。解法是 `tools:overrideLibrary="top.yukonga.miuix.kmp.blur"` + 保留 26：库内部每个效果都以 `isRuntimeShaderSupported()`（= Android **API 33+**）开头，`drawBackdrop` 的 `enabled` 也与它做 AND，`draw()` 里 `!enabled` 直接退化成 `drawContent()`。我们再加一层：API < 33 时 controller 直接返回 null，连 `layerBackdrop` 都不挂。
+2. **`drawBlurredBackdrop()` 只 `drawLayer()`，不按 shape 裁剪**——模糊层是矩形。必须由调用方先 `Modifier.clip(shape)`，否则玻璃片会从圆角四个角溢出去。
+3. **首帧没有录到 layer 时 `drawBackdrop` 什么都不画**（`LayerBackdrop.drawBackdrop` 拿不到 `layerCoordinates` 就 `return`）。所以 Miuix 那层 `color` 必须保持不透明当兜底，否则胶囊会透明裸露一瞬。
+4. `0.9.5-beta` 把 `highlight/*`、`RuntimeShaderCache`、`sensor/DeviceTilt` 整体拆到了 `miuix-glass`（只有 beta）——想拿玻璃高光就只能留在 0.9.4。这是"不要引入 beta"的额外理由，不只是版本号洁癖。
+5. 验证手法本身有个坑：`wm size` 压高度后，`LwqSelectRow` 的下拉弹层按锚点定位到行下方，会掉出视口。那是验证环境造成的裁切，不是第 22 轮定位逻辑的回归——恢复正常尺寸即可。
+
+**遗留**
+- API 26–32 的降级只有代码层兜底（库守卫 + controller 返回 null），**没有对应设备做真机验证**。
+- 模糊开启时每帧录制整个内容层，滚动流畅度未做量化测量（无掉帧统计）。
+- 玻璃只接到悬浮底栏。`Attached` 底栏、Dialog/浮层、卡片都还没接（贴合态甚至连内容层都不录制，见验证 6）。
+- 平板上未验证（`Expanded` 双栏下胶囊同样在底部，理论上采样容器覆盖范围一致）。
+
+---
+
+## 2026-11-23 · 第 23 轮｜修侧滑返回的页面残留
+
+**问题**
+YG：侧滑返回时会有页面残留。
+
+**复现**
+用 `input motionevent DOWN/MOVE` 按住左边缘拖动、**手势中途**截图才抓得到（普通 `input swipe` 太快，截到的都是完成态）：旧页（主题设置）半透明地叠在新页（设置首页）上面，跟着手指走。
+
+**根因**
+Android 14+ 的 predictive back 手势由**系统**绘制"返回预览"——把当前页按手指位移平移/缩放。而 Navigation 的 pop transition 也在跑，两套动画同时作用于同一页，于是旧页以半透明姿态压在新页上，看起来就是"残留"。
+
+**修法**
+`AndroidManifest.xml` 的 `<application>` 加 `android:enableOnBackInvokedCallback="false"`：关掉系统的返回预览，返回完全交给 NavHost 的 pop transition。
+
+**产物**
+`app/src/main/AndroidManifest.xml`。
+
+**怎么验的**
+同一套 motionevent 手势重放：拖动过程中页面**纹丝不动**、无叠影；松手后执行 pop 动画回设置首页，底栏恢复、无残留。
+
+**遗留**
+放弃了 Android 14+ 的系统返回预览效果。若以后要它，得把 pop 动画改成 `SeekableTransitionState` 跟随手势进度，而不是简单关掉——那是另一个量级的改造。
+
+---
+
+## 2026-11-23 · 第 22 轮｜选择器改成带蒙层的 Dialog
+
+**做了什么**
+按 YG 给的参考图，把「UI 引擎 / 主题模式」的选择器从 `Popup` 换成 `Dialog` + 全屏蒙层（34% 黑）：
+- 打开时整页压暗，白色圆角卡片浮在上面，靠**对比**而不是描边来分层
+- 卡片位置用 `onGloballyPositioned` 记录的锚点坐标算出来，贴在该行下方、右对齐
+- 点蒙层关闭，选中项高亮 + 勾
+
+**产物**
+`components/LwqSettings.kt`（`LwqSelectRow` 重写）、`core/designsystem/build.gradle.kts`（加 core-ktx）。
+
+**怎么验的**
+Miuix + 浅色 / Miuix + 深色各截一图：浅色下白卡片压在暗化页面上、深色下 `#2E2E2E` 卡片压在纯黑上，两种模式都一眼能分出层次。
+
+**遗留**
+无。
+
+**踩到的坑**
+1. **Dialog 有自己的 Window**，Activity 上设的 `isAppearanceLightStatusBars` 不生效——浅色模式下状态栏图标会变白、看不见。要在 Dialog 内容里通过 `DialogWindowProvider` 拿到 dialog 的 window 再设一次。
+2. `onGloballyPositioned` 的坐标首帧是 0，直接用来定位会让卡片闪到左上角；加了 `anchorBottom > 0f` 的前置判断。
+
+---
+
+## 2026-11-23 · 第 21 轮｜修 Miuix 浅色下下拉弹层颜色
+
+**问题**
+Miuix 主题 + 浅色模式，「UI 引擎」下拉栏的颜色不对，和背景分不开。
+
+**根因**
+弹层底色用的是 `surfaceVariant`，而这个 token 在两种模式里**方向相反**：
+- 深色：`#2A2A2A` 比卡片 `#1C1C1C` **亮** → 浮起来，正常
+- 浅色：`#F2F2F2` 比卡片 `#FFFFFF` **暗** → 反而"凹"进卡片里
+
+一个 token 承担不了"永远比所在卡片亮一档"的语义。
+
+**修法**
+新增两个 token，语义与明暗无关，只与"层级方向"有关：
+- `elevated`：浮层底色，浅 `#FFFFFF` / 深 `#2E2E2E`，永远比卡片亮
+- `hairline`：浮层描边，浅 `#14000000` / 深 `#1FFFFFFF`，在白底和黑底上都可见（原来用 `divider`，浅色下几乎看不见）
+
+**产物**
+`theme/LwqTokens.kt`、`LwqTheme.kt`、`components/LwqSettings.kt`。
+
+**怎么验的**
+Miuix + 浅色，打开「UI 引擎」下拉截图：弹层白底、四周阴影、可见描边，压在白色设置卡片上仍能分出边界。深色逻辑不变（同一 token 给出 `#2E2E2E`）。
+
+**遗留**
+浅色下"白弹层压白卡片"仍主要靠阴影辨识。若还嫌弱，下一步可把页面底色压到 `#F2F2F2` 拉开层次，但那会改动全局观感，先不动。
+
+---
+
+## 2026-11-23 · 第 20 轮｜修 M3 下卡片过窄
+
+**问题**
+Material 3 皮肤下，待办与日历页的卡片比预期窄。
+
+**根因**
+`LwqCard` 内部只写了 `modifier.background(...).padding(...)`，没有宽度约束。它在 `Column` 里按**内容固有宽度**测量，于是卡片宽度由那行文字的宽度决定——文字短了卡片就窄，两套皮肤字体与内边距不同，M3 下看起来更明显。
+
+**修法**
+`LwqCard` 默认 `fillMaxWidth()`，且顺序是 `Modifier.fillMaxWidth().then(modifier)`：调用方显式给 `width(...)` 时必须能覆盖这个默认，否则将来做窄卡片就没法做了。
+
+**产物**
+`components/LwqCard.kt`。
+
+**怎么验的**
+M3 深色下待办页与日历页各截一图，卡片左右各留 16dp 后铺满；像素采样确认卡片外是页面背景 `#141218`、卡片内是 `#2B292F`。
+
+**遗留**
+无。
+
+---
+
+## 2026-11-23 · 第 19 轮｜Miuix 皮肤放慢动画
+
+**问题**
+YG：Miuix 主题下动画速率太快。
+
+**改法**
+`LwqMotion` 的四个令牌改成按皮肤取时长，Miuix 分支整体 ×1.4（曲线不变，只放慢时钟）：
+
+| 令牌 | Material 3 | Miuix |
+|---|---|---|
+| `pageEnter` | 220ms | 308ms |
+| `pageExit` | 150ms | 210ms |
+| `overlay` | 180ms | 252ms |
+| `content` | 200ms | 280ms |
+
+所有调用点改为 `LwqMotion.xxx(skin)`，皮肤从 `LocalLwqSkin` 或已有的 `skin` 变量取。
+
+**产物**
+`theme/LwqMotion.kt`、`BaokuApp.kt`、`components/LwqSettings.kt`、`navigation/{LwqNavBar,LwqNavRail}.kt`。
+
+**怎么验的**
+Miuix + 放慢 10 倍，从主题设置返回设置首页，400ms 抓帧确认两页交叉、方向为反向（旧页右移淡出、新页自左进入），动画确实在跑且比之前长。
+
+**遗留**
+1.4 是估值。若仍偏快，改 `LwqMotion.MiuixScale` 一个常量即可（1.6 ≈ 350ms）；若偏慢同理往下调。
+
+---
+
+## 2026-11-23 · 第 18 轮｜主题设置改为二级页面（进入后隐藏底栏）
+
+**做了什么**
+把「皮肤 / 深浅模式 / 悬浮底栏」从设置首页拆到独立的二级页面 `settings/theme`：
+- 设置首页只剩「外观 → 主题设置」入口行 + 「后续接入」清单
+- 二级页带返回箭头 + 大标题，内容就是原来的主题相关分组
+- 进入该路由时 **底栏整体隐藏**（`immersiveRoutes` 名单控制），返回后自动恢复
+- 顺带修正 pop 动画方向：返回时恒为反向滑出，之前沿用 `forward` 会偶发往错方向
+
+**产物**
+`feature/settings`（拆两个页面 + 二级路由）、`BaokuApp.kt`（`immersiveRoutes` + pop 动画方向）。
+
+**怎么验的**
+真机三步：设置首页（底栏在）→ 点「主题设置」（底栏消失、出现返回箭头）→ 点返回（回到首页、底栏恢复、选中态正确）。
+
+**遗留**
+`immersiveRoutes` 目前是 `:app` 里的硬编码集合，S6 换成由各 feature 在 `FeatureEntry` 上声明。
+
+---
+
+## 2026-11-23 · 第 17 轮｜修切换底栏时旧底栏压住内容
+
+**问题**
+YG 抓到一张图：悬浮底栏开着，底部却是一条全宽直角底栏压着「系统日历」，像是渲染坏了。
+
+**根因**
+不是渲染错误，是切换动画的中间态。两种底栏各自用 `AnimatedVisibility` 交叉：旧的那条只是**原地淡出 + 下移一半**，在 150ms 里以接近不透明的全宽条压在内容上。悬浮胶囊的 inset 同时开始变化，内容也在动，于是这一帧看起来就像"底栏画错了"。
+
+**修法**
+让旧底栏**整条滑出屏幕**而不是半途停住：
+- Attached：`slideInVertically { it }` / `slideOutVertically { it }`（完整位移一个自身高度）
+- Floating 胶囊：退出同样 `{ it }`，进入 `{ it / 2 }`
+
+这样切换过程里永远不会有一条静止的底栏盖在内容上。
+
+**产物**
+`BaokuApp.kt`（两处 AnimatedVisibility 的位移量）。
+
+**怎么验的**
+两个方向各抓 300ms 中间帧（系统动画放慢 10 倍）：floating→attached 时旧胶囊已完全消失、新条从底部滑入；attached→floating 时旧条已滑出屏幕底部、胶囊尚未进入。稳定后 `lwq_now_settings.png` 确认为正常圆角胶囊。
+
+**遗留**
+过渡中存在约 100ms 的"两者都不在"空档。接受：实际时长约 10–20ms，肉眼不可见；若要消除需要让两条共用同一个 AnimatedContent，代价大于收益。
+
+---
+
+## 2026-11-23 · 第 16 轮｜修切底栏时末行渲染延迟
+
+**问题**
+Material 3 皮肤下切换「启用悬浮底栏」，「系统日历」那一行渲染有延迟。
+
+**根因（两条叠加）**
+1. `LocalBottomBarInset` 原本是 **`staticCompositionLocalOf`**。static local 的值变化时，Compose 会重组 provider 下的**全部内容**而不做精确追踪——inset 动画期间每一帧都把整个设置页的 8 行重建一遍，最后一行排在绘制队列末尾，最先看出卡顿。
+2. inset 本身是瞬变（120dp ↔ 0），而底栏的进入/退出有 200ms 动画。两者不同步：内容已经跳到位，底栏还在滑，末行位置在视觉上就是"突然变了一下"。
+
+**修法**
+- `LocalBottomBarInset` 改用 **`compositionLocalOf`**，只重组真正读它的那个 Spacer
+- inset 用 `animateDpAsState(LwqMotion.content())` 跟着底栏一起平滑过渡
+
+**产物**
+`navigation/LwqNavBar.kt`（local 类型）、`BaokuApp.kt`（inset 动画）。
+
+**怎么验的**
+M3 + 深色，放慢系统动画后切换开关，抓 200ms 中间帧：底栏处于半透明淡出状态、内容同步上移、「系统日历」行完整可见且无空白帧。验完把 inset 切回 Floating、`animator_duration_scale` 恢复为 1。
+
+**遗留**
+无。
+
+**踩到的坑**
+`staticCompositionLocalOf` 不是"更快的 compositionLocalOf"——它换来的是"值变化时全量重组"。只适合**永不变化**的值（如常量配置）。会随动画变化的值必须用 `compositionLocalOf`。
+
+---
+
+## 2026-11-23 · 第 15 轮｜左右滑动切换 + 弹层卡片层次
+
+**做了什么**
+1. **页面切换从"淡入 + 缩放"改成水平位移**：新页从滑入侧进入（1/5 屏宽），旧页反向退出（1/10），叠加淡入淡出。
+2. **修 Miuix 深色下弹层看不清**：下拉弹层原本用 `surface`（`#1C1C1C`），和背后的设置卡片同色，只剩阴影区分，深色下几乎融为一体。改用 `surfaceVariant`（`#2A2A2A`）+ 1dp `divider` 描边 + 加深到 20dp 阴影。
+
+**产物**
+`BaokuApp.kt`（transitions + 方向状态）、`components/LwqSettings.kt`（弹层底色/描边）。
+
+**怎么验的**
+放慢系统动画后分别抓过渡帧：向前（待办→日历）新页从右进入、旧页残影在左；向后（日历→待办）新页从左进入、旧页残影在右。弹层像素采样：弹层 `#2A2A2A`、页面 `#000000`、背后卡片 `#1C1C1C`，三层可辨。
+
+**遗留**
+无。
+
+**踩到的坑**
+**不能用 `initialState` / `targetState` 推导滑动方向。** 因为导航用的是 `popUpTo(startDestination) { saveState }` + `restoreState`，back stack 会被收起到起始页，两条 route 可能解析成同一个 id，方向判断恒为真、切换永远往右滑。改成在 `onNavSelect` 点击时就把方向记进一个 `mutableStateOf`，transition lambda 读它。
+
+---
+
+## 2026-11-23 · 第 14 轮｜过渡动画（HyperOS 风格）
+
+**做了什么**
+此前所有状态变化都是瞬切。新增 `LwqMotion` 动效令牌（时长 + 曲线），并接到四处：
+
+| 位置 | 做法 | 时长/曲线 |
+|---|---|---|
+| 页面切换（NavHost） | `fadeIn + scaleIn(0.97)` 进入、`fadeOut` 退出 | 220 / 150ms，`cubic-bezier(0.2, 0, 0, 1)` |
+| 底栏两种样式切换 | `AnimatedVisibility` + 竖直位移 | 200 / 150ms |
+| 下拉弹层 | `Animatable` 驱动 `graphicsLayer` 的 alpha + scale(0.92→1)，原点在右上 | 180ms |
+| 导航选中态（Rail / M3 浮胶囊） | `animateColorAsState` | 200ms |
+
+**产物**
+`theme/LwqMotion.kt`、`BaokuApp.kt`、`components/LwqSettings.kt`、`navigation/{LwqNavBar,LwqNavRail}.kt`。
+
+**怎么验的**
+没有 ffmpeg 无法抽帧，改用系统动画缩放 `animator_duration_scale=10` 把 Compose 动画一起放慢 10 倍，点击后 700ms 截屏**抓到新旧页面重叠的过渡帧**（旧页残影仍在），确认淡入淡出与缩放在跑；随后把三个 scale 全部恢复成 1。
+
+**遗留**
+皮肤 / 深浅模式切换仍是瞬变——那是整棵 UI 树重建，包 `Crossfade` 要同时渲染两份且与 CompositionLocal 冲突，暂不做。
+
+**踩到的坑**
+`animateColorAsState` 委托需要 `import androidx.compose.runtime.getValue`，漏了会报 "Type 'State<Color>' has no method 'getValue'"。
+
+---
+
+## 2026-11-23 · 第 13 轮｜修下拉再点不收起
+
+**问题**
+YG 反馈：第二次点击「UI 引擎」应该收起下拉，但下拉又出现。
+
+**根因**
+`Popup` 的 `onDismissRequest` 收到外部点击后**不消费该事件**，同一次点击继续传到锚点行的 `onClick`。而行的 `onClick` 原本是 `expanded = true`（幂等），于是「dismiss → 立刻又 open」在同一帧完成，看起来像没关掉。
+
+**修法**
+- 行点击改成 toggle（`expanded = !expanded`）
+- `onDismissRequest` 里设 250ms 抑制窗口，窗口内忽略行点击——把这次点击的"回声"吃掉
+
+**产物**
+`components/LwqSettings.kt`（`LwqSelectRow`）。
+
+**怎么验的**
+真机三连点：第一次开、第二次关、第三次再开；每次截图采样弹层区域像素（`#1C1C1C` 有弹层 / `#000000` 已关闭），三次结果依次为 开→关→开。
+
+**遗留**
+无。
+
+---
+
+## 2026-11-23 · 第 12 轮｜Material 3 设置页按参考图重做
+
+**做了什么**
+按第二张参考图（M3 形态）重做设置页，并让两套皮肤各用各的语言：
+- **Material 3**：每行一张独立卡片（8dp 间隙）、大标题、皮肤选择用「整行填充 `primaryContainer` + RadioButton」、行首前置图标。
+- **Miuix**：整组一张卡片，皮肤选择改为行尾值 + 上下箭头下拉（HyperOS 习惯）。
+
+新增 `LwqScreenTitle`、`LwqRadioRow`，`LwqSettingsRow` 支持 `leadingIcon`；`LwqColors` 增加 `primaryContainer`。
+
+**产物**
+`components/LwqSettings.kt`（重写）、`theme/LwqTokens.kt`、`LwqTheme.kt`（容器色）、`feature/settings`（重排）。
+
+**怎么验的**
+真机两套皮肤各截一图；像素采样确认选中行底色（M3 深色 `#3C4A6B` 柔和靛蓝，Miuix 深色 `#2E3550`）。
+
+**遗留**
+参考图的「调色板样式 / 颜色规格 / 动态颜色」属于动态取色，等接 Material You 再补。
+
+**踩到的坑**
+1. **Miuix 的 `RadioButton` 未选中态在深灰卡片上几乎不可见**——第一版两套皮肤都用 radio，Miuix 那版用户根本看不出哪行可点。改回下拉才是 HyperOS 的正确形态。
+2. **M3 `darkColorScheme` 的默认 `primaryContainer` 是紫色系**，与参考图的靛蓝差一截；显式指定 `#3C4A6B / #DDE3FF`。
+3. **Miuix 的 `primaryContainer` 是饱和亮蓝**，整行铺上去像告警条；同样改成自定义的柔和值。
+4. 副标题过长会在开关旁换行——"在屏幕底部使用悬浮样式的导航栏"缩成"屏幕底部使用悬浮导航栏"。
+
+---
+
+## 2026-11-23 · 第 11 轮｜设置页重做成 Miuix 原生风格
+
+**做了什么**
+按 YG 给的参考图重做设置页：灰色分组小标题 + 圆角卡片 + 「主标题 / 副标题 / 右侧控件」行。`:core:designsystem` 新增一组设置脚手架（双皮肤）：`LwqSettingsGroup`、`LwqSettingsRow`、`LwqSwitch`、`LwqSwitchRow`、`LwqSelectRow`。设置项从"三个单选列表"压缩成"主题风格（UI 引擎 + 悬浮底栏开关）/ 外观（主题模式）/ 后续接入"三张卡。
+
+**产物**
+`components/LwqSettings.kt`；重写 `feature/settings`；`LwqText` 支持把颜色透传给 Miuix 版。
+
+**怎么验的**
+真机三个场景截图：浅色 Miuix、深色 Miuix、Material 3；下拉弹层展开截图；并用像素采样确认层次（浅色 `#F7F7F7` 页面 / `#FFFFFF` 卡片，深色 `#000000` / `#1C1C1C`）。
+
+**遗留**
+参考图里的「启用模糊」要等 blur 实现，「自定义颜色」「预测性返回」暂不做。
+
+**踩到的坑**
+1. **Miuix 浅色配色 `background` 与 `surface` 都是 `#FFFFFF`**——卡片和页面完全同色，屏幕上根本看不出卡片。像素采样确认后，改成自己定值：页面 `#F7F7F7` / 卡片 `#FFFFFF`（深色反之）。这是有意偏离上游调色板，将来接动态取色时再收拢。
+2. Miuix `Card` 的内边距参数叫 `insideMargin`，不是 `padding`。
+3. Miuix 没有公开的 `Dropdown` 组件——只有 `DropdownImpl` 和 `ListPopupContent` 原语，弹层得自己用 `Popup` + 自绘卡片拼。
+
+---
+
+## 2026-11-23 · 第 10 轮｜修悬浮底栏遮挡
+
+**问题**
+YG 反馈：用悬浮底栏时下方全被遮挡。
+
+**根因**
+之前把 120dp 的 `padding(bottom = ...)` 加在 `NavHost` 容器上。这等于把整个内容区压扁，页面底部出现一条永远用不上的死带；而滚动容器自己并不知道底栏存在，真正需要留白的内容末尾反而没留。
+
+**修法**
+改成 content inset，而不是 container inset：
+- `:core:designsystem` 新增 `LocalBottomBarInset`（默认 0dp）
+- `:app` 在浮动样式下 provide 120dp，`NavHost` 不再加 padding
+- 各页面在自己的滚动内容**末尾**放 `Spacer(LocalBottomBarInset.current + 16.dp)`
+
+这样滚动容器铺满全屏，内容在中途真的从胶囊下方穿过，只有滚到尽头时最后一项才停在胶囊上方。
+
+**产物**
+`navigation/LwqNavBar.kt`（新增 CompositionLocal）、`BaokuApp.kt`（provide 值）、三个 feature 页面（末尾 Spacer + 统一 `fillMaxSize` + `verticalScroll`）。
+
+**怎么验的**
+真机滚到设置页底部：最后一张卡完整可见、下方有间距、胶囊不再压字；滚到中段：卡片穿过胶囊区域，确认"穿过"成立。
+
+**遗留**
+胶囊是不透明纯色，穿过时被完全遮住、看不到内容。这不是布局问题而是材质问题——下一轮做 `miuix-blur` 毛玻璃时一并解决。
+
+---
+
+## 2026-11-23 · 第 9 轮｜深浅模式切换（跟随系统 / 浅色 / 深色）
+
+**做了什么**
+新增 `LwqThemeMode`（System / Light / Dark）与 `resolveDark(systemDark)`，`LwqTheme` 改成接受 `themeMode` 并在内部解析成 `darkTheme`，两个皮肤分支共用同一个结果。`LwqSettingsStore` 增加 `theme_mode`，设置页在「皮肤」与「底栏样式」之间插入「深浅模式」三选项。
+
+**产物**
+`LwqTheme.kt`（新枚举 + 解析函数 + 签名调整）、`LwqSettingsStore.kt`（`themeMode` + `setThemeMode`）、`feature/settings` 新增选项组、`BaokuApp` 传入 `themeMode`。
+
+**怎么验的**
+真机三态逐个切换并截图（浅色那版 `lwq_mode_light.png`）；`run-as cat shared_prefs/lwq_settings.xml` 依次读到 `Light` / `Dark` / `System`；force-stop 重启后仍是 `System`。状态栏图标随模式翻转（深色背景白字、浅色背景黑字），说明 `ApplySystemBarAppearance` 与新开关联动正常。
+
+**遗留**
+无功能遗留。设置页条目变多后需要滚动才能看到最后一项。
+
+**踩到的坑**
+无代码坑。操作上记一笔：两个皮肤的行高不同，按截图坐标点设置项时不能用另一套皮肤下的坐标——切完皮肤要重新截图标定。
+
+---
+
+## 2026-11-23 · 第 8 轮｜M0-S4 双皮肤与 tokens
+
+**做了什么**
+`LwqTheme` 变成真正的双分支：`Miuix` 走 `MiuixTheme`、`Material3` 走 `MaterialTheme`，两支发布同一套语义 tokens（`LwqColors / LwqShapes / LwqSpacing`），页面只读 `LocalLwqTokens`。新增封装组件 `LwqText / LwqButton / LwqCard`，导航栏与导航栏（Rail）都做成双皮肤实现。`LwqSettingsStore` 合并皮肤与底栏两项设置，设置页加皮肤切换。系统栏图标颜色改由 `tokens.colors.isLight` 驱动。
+
+**产物**
+`theme/LwqTokens.kt`、`components/{LwqText,LwqButton,LwqCard}.kt`、`navigation/LwqNavRail.kt`、`settings/LwqSettingsStore.kt`；重写 `LwqTheme.kt`、`LwqNavBar.kt`；三个 feature 页面改用 `LwqText`。
+
+**怎么验的**
+真机切皮肤各截一图（M3 深色 / MIUIX 深色），`run-as cat shared_prefs/lwq_settings.xml` 确认 `skin=Miuix` 落盘，切换过程无崩溃、无异常日志。系统为深色（`cmd uimode night` = auto）。
+
+**遗留**
+液态玻璃未做（`miuix-glass` 只有 0.9.5-beta，`miuix-blur` 有 0.9.4 稳定版，下一轮验证）。
+
+**踩到的坑**
+1. `MiuixTheme {}` 默认**不跟随系统深色**，必须显式传 `ThemeController(ColorSchemeMode.Dark/Light)`；否则同一台手机上 M3 变深色、Miuix 还是浅色。
+2. M3 的 `colorScheme.surface` 与 `background` 几乎同色（深色下 `#1C1B1F` vs `#141218`），卡片直接看不见——改用 `surfaceContainerHigh`。
+3. M3 没有悬浮导航栏原语，Material 皮肤下的 `Floating` 要自绘胶囊。
+4. feature 页面里直接用 Miuix 的 `Text` 会让 Material 皮肤崩（缺 `MiuixTheme`），必须全部换成 `LwqText`。
+
+---
+
+## 2026-11-23 · 第 7 轮｜建立进度记录机制
+
+**做了什么**
+按 YG 要求把「每轮总结」固化成工程的一部分：新建 `PROGRESS.md` 作为唯一进度日志（倒序，最新在上），新建 `README.md` 作为工程入口并在顶部放「最新进展」+ 维护约定。前 6 轮已全部回溯补录。
+
+**产物**
+`README.md`、`PROGRESS.md`。
+
+**怎么验的**
+目录树核对两条约定都写进了 README 的「维护约定」小节，避免以后靠记忆维持。
+
+**遗留**
+无。
+
+---
+
+## 2026-11-23 · 第 6 轮｜悬浮底栏 + 样式切换
+
+**做了什么**
+`LwqNavBarStyle` 两种锚定方式：`Attached`（Miuix `NavigationBar`，全宽贴底）与 `Floating`（Miuix `FloatingNavigationBar`，圆角胶囊浮在内容上）。设置页加「底栏样式」切换项，选中即生效并持久化到 `SharedPreferences`。导航图标接入 `miuix-icons:0.9.4`，由各 feature 通过 `FeatureEntry.icon` 提供。
+
+**产物**
+`core/designsystem/.../navigation/LwqNavBar.kt`、`NavBarStyleStore.kt`；`feature/settings` 切换 UI；`FeatureEntry` 增加 `icon` 字段。
+
+**怎么验的**
+真机（M610BB）两种样式各截一图；点设置项切换后读 `run-as cat shared_prefs/lwq_settings.xml` 确认落盘 `Attached`/`Floating`；force-stop 重启后样式保持。
+
+**遗留**
+顺带修掉上一轮"导航项点击区不足 48dp"（换成 Miuix 组件自带命中区）。状态栏白字问题仍在。
+
+**踩到的坑**
+`FloatingNavigationBar` 不把传入的 `modifier` 用在外层——源码里外层是 `Column(Modifier.fillMaxWidth()…)`，modifier 被挂到内层胶囊 `Row`（`NavigationBar.kt:303-350`），所以 `Modifier.align(BottomCenter)` 直接失效、胶囊跑到左上角。垂直定位必须靠父容器 `Box(contentAlignment = BottomCenter)`。
+
+---
+
+## 2026-11-23 · 第 5 轮｜M0-S3 多模块骨架
+
+**做了什么**
+11 模块工程：`:app` + `:core:{designsystem,feature-api,database,data,sync,reminder,calendar}` + `:feature:{tasks,calendar,settings}`。建立 `FeatureEntry` 契约与手写 registry，`NavHost` 装配三个占位页。`LwqLayoutMode` 三档断点从探针搬进 `:core:designsystem`。Gradle wrapper 9.6.1 落盘，版本统一到 `libs.versions.toml`。
+
+**产物**
+`D:\codex\lwq-vault` 完整工程；`ARCHITECTURE.md`；APK 14MB，206 个构建任务全绿。
+
+**怎么验的**
+真机装机启动无崩溃；Compact 下底部导航可切页；`wm density 224` 模拟 800dp，确认 Rail 出现、底部导航消失。
+
+**遗留**
+状态栏白字、导航项点击区不足 48dp、颜色全硬编码、registry 未接 DI（已列入 ARCHITECTURE.md 缺陷清单，S4 处理）。
+
+---
+
+## 2026-11-23 · 第 4 轮｜三档布局断点真机验证
+
+**做了什么**
+探针实现 `Compact / Medium / Expanded` 三档，并把双栏门槛从 `WindowSizeClass` 的 840dp 提到 1000dp——平板竖屏 854dp 若按 840 判会分两栏，列表被压到 342dp 比手机还窄。
+
+**产物**
+`M0-LAYOUT.md`（设备矩阵 + 实测数据 + 断点决策）。
+
+**怎么验的**
+手机 373dp → Compact 单栏；手机 `wm density 224` 造 800dp → Medium 单栏 + 点行滑入 380dp 详情面板；平板横屏 1280dp → Expanded 三区并列；平板竖屏 854dp → 暴露上述问题。
+
+**遗留**
+Medium 档的滑入面板只是探针验证，正式实现待 S4 之后。
+
+---
+
+## 2026-11-23 · 第 3 轮｜Miuix 接入与构建四元组钉死
+
+**做了什么**
+打通 Gradle 9.6.1 + AGP 9.4.1 + JBR 21 + compileSdk 37.2 的构建链，Miuix 0.9.4 在真机渲染成功。
+
+**产物**
+`M0-VERSIONS.md`（版本表 + 7 条踩坑记录）。
+
+**怎么验的**
+空壳 → Compose → Miuix 组件三层递进，每层失败都记录真实报错；最后真机截图确认 `MiuixTheme` + `Text` + `Button` 正常渲染。
+
+**遗留**
+无。四个版本地雷（AGP 要求 Gradle ≥9.6、Kotlin 插件被 AGP 内置、`compileSdkMinor` 才是正确 DSL、compose-bom 2026.11 要求 SDK ≥37.1）全部有据可查。
+
+---
+
+## 2026-11-23 · 第 2 轮｜工具链侦察
+
+**做了什么**
+定位 Android Studio（`E:\Android Studio`，2026.1.1）与 SDK（宿主 `AppData\Local\Android\Sdk`），查明原始只有 `android-36.1` 平台、无 cmdline-tools、无 AVD、无 Gradle 可执行文件（宿主 dists 里是两个 0 字节残件）。
+
+**产物**
+构建环境描述并入 `M0-VERSIONS.md`。
+
+**怎么验的**
+逐项路径探测 + `gradle -v`；Gradle 发行包改从腾讯镜像下载（官方源实测 25KB/s，镜像 3.2MB/s）。
+
+---
+
+## 2026-11-23 · 第 1 轮｜需求评审与实现方案
+
+**做了什么**
+把需求文档（6 行）扩成完整方案：技术基线、四个核心难题解法（双皮肤 / 液态玻璃 / 提醒 / WebDAV 同步）、6–8 周里程碑、产物清单，并列 6 项待确认。
+
+**产物**
+对话内的方案 v1（后续逐步落地为 ARCHITECTURE.md 与各 M0 文档）。
+
+**遗留**
+MIUIX 来源、液态玻璃自研、云同步范围、日历单向、包名与语言——已按默认推进，仍可推翻。

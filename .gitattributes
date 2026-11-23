@@ -1,0 +1,21 @@
+# Repository-side line endings are LF. core.autocrlf is unset on this host, so
+# without this file a Windows checkout would store CRLF and every future diff
+# would show whole-file rewrites after any Linux/CI touch.
+* text=auto eol=lf
+
+# cmd.exe misparses a batch file with bare LF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Never convert, never 3-way merge these.
+*.png      binary
+*.jpg      binary
+*.jpeg     binary
+*.webp     binary
+*.gif      binary
+*.jar      binary
+*.aar      binary
+*.apk      binary
+*.aab      binary
+*.keystore binary
+*.jks      binary

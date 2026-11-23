@@ -1,0 +1,257 @@
+package com.lwq.baoku
+
+import android.app.Activity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.lwq.baoku.core.designsystem.LwqLayoutMode
+import com.lwq.baoku.core.designsystem.LwqTheme
+import com.lwq.baoku.core.designsystem.glass.lwqGlassSource
+import com.lwq.baoku.core.designsystem.glass.rememberLwqGlassController
+import com.lwq.baoku.core.designsystem.navigation.LwqNavBarStyle
+import com.lwq.baoku.core.designsystem.navigation.LwqNavItem
+import com.lwq.baoku.core.designsystem.navigation.LwqNavigationBar
+import com.lwq.baoku.core.designsystem.navigation.LwqNavigationRail
+import com.lwq.baoku.core.designsystem.navigation.LocalBottomBarInset
+import com.lwq.baoku.core.designsystem.rememberLwqLayoutMode
+import com.lwq.baoku.core.designsystem.settings.LwqSettingsStore
+import com.lwq.baoku.core.designsystem.theme.LocalLwqTokens
+import com.lwq.baoku.core.designsystem.theme.LwqMotion
+import com.lwq.baoku.core.featureapi.FeatureEntry
+import com.lwq.baoku.core.featureapi.FeaturePlacement
+import com.lwq.baoku.feature.calendar.CalendarFeature
+import com.lwq.baoku.feature.settings.SettingsFeature
+import com.lwq.baoku.feature.settings.ThemeSettingsRoute
+import com.lwq.baoku.feature.tasks.TasksFeature
+
+/**
+ * Every feature registers here, once. Adding a feature module means adding one
+ * line below - no existing screen, theme or navigation code is touched.
+ * S6 replaces this hand-written list with DI multibinding.
+ */
+private val featureRegistry: List<FeatureEntry> = listOf(
+    TasksFeature(),
+    CalendarFeature(),
+    SettingsFeature(),
+).sortedBy { it.order }
+
+/** Vertical room the floating bar needs so content can scroll past it. */
+private val FloatingBarInset = 120.dp
+@Composable
+fun BaokuApp() {
+    val mode = rememberLwqLayoutMode()
+    val navController = rememberNavController()
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { LwqSettingsStore.restore(context) }
+
+    val skin = LwqSettingsStore.skin
+    val themeMode = LwqSettingsStore.themeMode
+    val navBarStyle = LwqSettingsStore.navBarStyle
+    val glassEnabled = LwqSettingsStore.glassEnabled
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentId = backStackEntry?.destination?.route ?: featureRegistry.first().id
+    val navItems = featureRegistry
+        .filter { it.placement == FeaturePlacement.Primary }
+        .map { LwqNavItem(it.id, it.title, it.icon) }
+
+    // Direction is recorded at click time. Deriving it inside the transition lambdas from
+    // initialState/targetState is unreliable here: popUpTo(start) + restoreState collapses
+    // the back stack to the start destination, so both routes can resolve to the same id.
+    var forward by remember { mutableStateOf(true) }
+    val onNavSelect: (LwqNavItem) -> Unit = { item ->
+        forward = routeIndex(item.id) >= routeIndex(currentId)
+        navController.navigateTo(item.id)
+    }
+
+    // Full-screen destinations inside a tab: the bottom bar hides so the page owns the
+    // whole screen. Kept as an explicit list for now; S6 replaces it with a route flag
+    // declared by each feature.
+    val immersiveRoutes = remember { setOf(ThemeSettingsRoute) }
+    val showBottomBar = mode == LwqLayoutMode.Compact && currentId !in immersiveRoutes
+    val floating = navBarStyle == LwqNavBarStyle.Floating
+
+    // Animate the content inset together with the bar itself. Flipping it instantly made
+    // the page's last rows jump while the bar was still animating in/out.
+    val bottomInset by animateDpAsState(
+        targetValue = if (showBottomBar && floating) FloatingBarInset else 0.dp,
+        animationSpec = LwqMotion.content(skin),
+        label = "bottomInset",
+    )
+
+    LwqTheme(skin = skin, themeMode = themeMode) {
+        val tokens = LocalLwqTokens.current
+        ApplySystemBarAppearance(isLight = tokens.colors.isLight)
+
+        // Null unless the Miuix skin is active AND the user turned blur on AND the bar is
+        // actually floating AND the device is API 33+. Requiring `floating` matters: in the
+        // attached style nothing consumes the backdrop, and without this the source modifier
+        // would keep recording the whole content layer every frame for no reason.
+        // Everything below treats null as "no glass", so the Material branch, the blur-off
+        // case and the attached bar render exactly as they did before this feature.
+        val glass = rememberLwqGlassController(enabled = glassEnabled && floating)
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(tokens.colors.background)
+                .windowInsetsPadding(WindowInsets.safeDrawing),
+        ) {
+            // The container the floating capsule samples. It spans the full content area,
+            // so the capsule's own rect falls inside it and scrolled rows genuinely pass
+            // underneath instead of being covered by an opaque plate.
+            Row(Modifier.fillMaxSize().lwqGlassSource(glass)) {
+                if (mode != LwqLayoutMode.Compact) {
+                    LwqNavigationRail(
+                        items = navItems,
+                        currentId = currentId,
+                        onSelect = onNavSelect,
+                    )
+                }
+
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    CompositionLocalProvider(
+                        LocalBottomBarInset provides bottomInset,
+                    ) {
+                        NavHost(
+                            navController = navController,
+                            startDestination = featureRegistry.first().id,
+                            modifier = Modifier.weight(1f),
+                            enterTransition = {
+                                slideInHorizontally(LwqMotion.pageEnter(skin)) { width ->
+                                    if (forward) width / 5 else -width / 5
+                                } + fadeIn(LwqMotion.pageEnter(skin))
+                            },
+                            exitTransition = {
+                                slideOutHorizontally(LwqMotion.pageExit(skin)) { width ->
+                                    if (forward) -width / 10 else width / 10
+                                } + fadeOut(LwqMotion.pageExit(skin))
+                            },
+                            popEnterTransition = {
+                                // Pop is always the reverse direction, whatever the last
+                                // forward push was.
+                                slideInHorizontally(LwqMotion.pageEnter(skin)) { width ->
+                                    if (forward) -width / 5 else width / 5
+                                } + fadeIn(LwqMotion.pageEnter(skin))
+                            },
+                            popExitTransition = {
+                                slideOutHorizontally(LwqMotion.pageExit(skin)) { width ->
+                                    if (forward) width / 10 else -width / 10
+                                } + fadeOut(LwqMotion.pageExit(skin))
+                            },
+                        ) {
+                            featureRegistry.forEach { feature ->
+                                feature.registerGraph(this, navController)
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = showBottomBar && !floating,
+                        // The outgoing bar slides fully off-screen instead of fading in
+                        // place: a half-transparent full-width bar sitting on top of the
+                        // last card reads as a rendering glitch.
+                        enter = fadeIn(LwqMotion.content(skin)) +
+                            slideInVertically(LwqMotion.content(skin)) { it },
+                        exit = fadeOut(LwqMotion.pageExit(skin)) +
+                            slideOutVertically(LwqMotion.pageExit(skin)) { it },
+                    ) {
+                        LwqNavigationBar(
+                            style = LwqNavBarStyle.Attached,
+                            items = navItems,
+                            currentId = currentId,
+                            onSelect = onNavSelect,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showBottomBar && floating,
+                modifier = Modifier.fillMaxSize(),
+                enter = fadeIn(LwqMotion.content(skin)) +
+                    slideInVertically(LwqMotion.content(skin)) { it / 2 },
+                exit = fadeOut(LwqMotion.pageExit(skin)) +
+                    slideOutVertically(LwqMotion.pageExit(skin)) { it },
+            ) {
+                // Floating bars fill their parent's width and position themselves
+                // horizontally, so vertical anchoring has to come from this overlay.
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    LwqNavigationBar(
+                        style = LwqNavBarStyle.Floating,
+                        items = navItems,
+                        currentId = currentId,
+                        onSelect = onNavSelect,
+                        glass = glass,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Keeps status/navigation bar icons readable against our own background instead of
+ * inheriting whatever the system dark theme implies.
+ */
+@Composable
+private fun ApplySystemBarAppearance(isLight: Boolean) {
+    val view = LocalView.current
+    SideEffect {
+        val activity = view.context as? Activity ?: return@SideEffect
+        WindowCompat.getInsetsController(activity.window, view).apply {
+            isAppearanceLightStatusBars = isLight
+            isAppearanceLightNavigationBars = isLight
+        }
+    }
+}
+
+private fun NavHostController.navigateTo(id: String) {
+    navigate(id) {
+        popUpTo(graph.startDestinationId) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
+/** Index of a route in the registry, used only to decide slide direction. */
+private fun routeIndex(route: String?): Int =
+    featureRegistry.indexOfFirst { it.id == route }.coerceAtLeast(0)

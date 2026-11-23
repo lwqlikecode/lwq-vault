@@ -1,0 +1,221 @@
+# lwq的宝库 · 工程结构
+
+## 1. 模块树
+
+```
+:app                      单 Activity + NavHost + 导航壳（唯一知道全部 feature 的地方）
+├── :core:designsystem    LwqTheme / LwqLayoutMode / 三档断点 / 液态玻璃（LwqGlass）
+├── :core:feature-api     FeatureEntry 契约
+├── :core:database        Room（M2 起）
+├── :core:data            Repository / 领域模型 / 同步元数据
+├── :core:sync            WebDAV 引擎（M5）
+├── :core:reminder        闹钟 / 通知 / RRULE（M3）
+├── :core:calendar        CalendarContract 单向写入（M4）
+├── :feature:tasks        待办列表 + 详情（M2）
+├── :feature:calendar     月/日视图（M2）
+└── :feature:settings     WebDAV / 皮肤 / 提醒 / 日历开关（M5-M6）
+```
+
+依赖方向单向向下：`feature:* → core:*`，`app → feature:* + core:*`。`core:*` 之间只允许 `data → database`、`sync/reminder/calendar → data`。任何 `core` 都不允许依赖 `feature`。
+
+`core:designsystem` 用 `api` 而不是 `implementation` 暴露 Compose 与 Miuix——否则每个 feature 各自带一套 Compose 版本，两个皮肤迟早漂移。
+
+## 2. 可扩展性契约
+
+新增一个功能的完整动作：
+
+```kotlin
+// feature:xxx/src/main/java/.../XxxFeature.kt
+class XxxFeature : FeatureEntry {
+    override val id = "xxx"          // 同时也是导航路由
+    override val title = "新功能"
+    override val order = 5
+    override fun registerGraph(builder: NavGraphBuilder, navController: NavHostController) {
+        builder.composable(id) { XxxScreen() }
+    }
+}
+```
+
+然后两件事：`settings.gradle.kts` 加 `include(":feature:xxx")`，`:app` 依赖该模块，并在 `featureRegistry` 加一行。**不改任何已有页面、主题或导航代码。**
+
+`order` 控制导航栏顺序，`placement` 决定进主栏还是设置里的二级入口（`FeaturePlacement.Secondary`）。S6 会把这份手写 registry 换成 Hilt multibinding，届时第三件事也消失。
+
+## 3. 布局三档
+
+定义在 `:core:designsystem` 的 `LwqLayoutMode`，所有页面只读这一层：
+
+| 宽度 | 模式 | 导航 |
+|---|---|---|
+| < 600dp | Compact | 底部导航 |
+| 600–999dp | Medium | 左侧 76dp Rail |
+| ≥ 1000dp | Expanded | Rail + 双栏（列表 400dp 定宽） |
+
+不用 `WindowSizeClass` 的 840dp 阈值，理由与实测数据见 `M0-LAYOUT.md`。
+
+## 3.1 底栏两种锚定方式
+
+`LwqNavBarStyle`（`:core:designsystem.navigation`）：
+
+| 样式 | 组件 | 表现 |
+|---|---|---|
+| `Attached` | Miuix `NavigationBar` | 全宽贴底，带分隔线，图标 + 文字 |
+| `Floating` | Miuix `FloatingNavigationBar` | 圆角胶囊浮在内容之上，内容从下方穿过 |
+
+**滚动页面必须给末尾留 inset，否则最后一项会被胶囊压住。** 做法是 `:app` 通过 `LocalBottomBarInset` 提供值（浮动样式 120dp，其余 0），页面在自己的滚动内容末尾放 `Spacer(Modifier.height(LocalBottomBarInset.current + 16.dp))`。
+
+不要把这个值加在 `NavHost` 或内容容器上——那会把整个内容区压扁，底部变成一条用不上的死带，而滚动容器本身仍然不知道底栏存在。
+
+这个 local 必须是 **`compositionLocalOf`**（动态），不能是 `staticCompositionLocalOf`：后者在值变化时会重组 provider 下的全部内容，而 inset 是跟着底栏动画逐帧变化的，用 static 等于每帧重建整页。同理 inset 本身也要用 `animateDpAsState` 与底栏动画同步，否则内容会先跳到位、底栏还在滑。
+
+切换入口在设置页「底栏样式」，选中即生效（`NavBarStyleStore` 是个 `mutableStateOf`，改完当帧重组），并写入 `SharedPreferences` 的 `lwq_settings.xml`，重启保持。这条路径 S6 会换成 DataStore + DI。
+
+图标来自 `top.yukonga.miuix.kmp:miuix-icons:0.9.4`（156 个图标），导航用 `MiuixIcons.Regular.{Tasks, Months, Settings}`，由各 feature 自己在 `FeatureEntry.icon` 里提供——`:app` 不需要认识任何具体图标。
+
+### Miuix FloatingNavigationBar 的坑（已核实源码）
+
+`FloatingNavigationBar` **不把传入的 `modifier` 用在最外层**。它外层是 `Column(Modifier.fillMaxWidth()…)`，传入的 modifier 被 `.then(modifier)` 挂在内层胶囊 `Row` 上（`NavigationBar.kt:303-350`）。后果：`Modifier.align(Alignment.BottomCenter)` 完全无效，组件会贴到父容器左上角。
+
+正确用法：垂直位置由父容器决定——外面套一层 `Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter)`；水平位置由它自己的 `horizontalAlignment` 参数决定。
+
+`NavigationBar`（贴底版）没有这个问题，它的 `modifier` 正常作用于最外层 `Column`。
+
+### 液态玻璃（Miuix 专属）
+
+`glass/LwqGlass.kt` 封装 `top.yukonga.miuix.kmp:miuix-blur:0.9.4`。三件套：
+
+| API | 挂在哪 | 作用 |
+|---|---|---|
+| `rememberLwqGlassController(enabled)` | 任意（读 skin/tokens） | 产出 controller；不满足条件时返回 **null** |
+| `Modifier.lwqGlassSource(controller)` | 内容容器 | 把该容器渲染录进 `GraphicsLayer` |
+| `Modifier.lwqGlassSurface(controller, shape, tint)` | 浮层（胶囊） | 采样+模糊+染色+描边；`controller == null` 时是 no-op |
+
+接官方而不是自研：这个库已经解决了几个各自都会错的地方——把 backdrop 按像素网格稳定地录进 layer、采样时反推浮层自身的 transform（所以动画中的胶囊仍读到正确像素）、模糊核自适应降采样、kernel 溢出 padding、半径变化时跨降采样级别 crossfade、抗 banding 噪声。0.9.4 还带 `highlight/*` 玻璃描边（`GlassStrokeSmall/Middle/Big` × 明暗）与 `sensor/DeviceTilt` 倾斜光。
+
+**能力门槛是 Android 13（API 33）。** 库的每个效果都以 `isRuntimeShaderSupported()` 开头，`drawBackdrop` 的 `enabled` 与它做 AND，`draw()` 里 `!enabled` 直接退化成 `drawContent()`。但 `miuix-blur-android` 的 AAR **自己声明 `minSdkVersion="33"`**（`miuix-ui`、`miuix-shader` 都是 24），所以 designsystem 的 manifest 必须写：
+
+```xml
+<uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
+```
+
+我们保留 minSdk 26，并在 `rememberLwqGlassController` 里再拦一道：API < 33 直接返回 null，连 `layerBackdrop` 都不挂。
+
+三条实测坑：
+
+1. **`drawBlurredBackdrop()` 只 `drawLayer()`，不按 shape 裁剪**，模糊层是矩形。调用方必须先 `Modifier.clip(shape)`（`lwqGlassSurface` 内部已做），否则玻璃片从圆角四角溢出去。
+2. **首帧 `drawBackdrop` 什么都不画**：`LayerBackdrop.drawBackdrop` 拿不到 `layerCoordinates` 就 `return`。所以胶囊那层 `color` 必须保持不透明当兜底，不能图省事传 `Color.Transparent`，否则会透明裸露一瞬。
+3. **`FloatingNavigationBar` 的 modifier 挂在胶囊 Row 上**（`squircleBackground` 之后、`padding(horizontal)` 之前），尺寸恰好等于胶囊本身——3.1 里记的那条"缺陷"在这里正好是优势：`drawBackdrop` 只覆盖胶囊，不会波及整条全宽 Column。
+
+`0.9.5-beta` 把 `highlight/*`、`RuntimeShaderCache`、`sensor/DeviceTilt` 整体拆去了 `miuix-glass`（beta-only）。要玻璃高光就得留在 0.9.4——这是不引入 beta 的硬理由，不只是版本号洁癖。
+
+Material 3 皮肤下 controller 恒为 null（`rememberLwqGlassController` 里判 skin），所以 M3 分支的渲染与加这个特性之前逐像素一致；设置页的开关也据此置灰。
+
+## 3.2 沉浸路由（隐藏底栏的二级页面）
+
+`settings/theme` 这类二级页进入时整条底栏隐藏，页面独占屏幕。`:app` 用一个路由名单控制：
+
+```kotlin
+val immersiveRoutes = setOf(ThemeSettingsRoute)
+val showBottomBar = mode == LwqLayoutMode.Compact && currentId !in immersiveRoutes
+```
+
+名单目前硬编码在 `BaokuApp.kt`，S6 会改成由各 feature 在 `FeatureEntry` 上声明（`immersiveRoutes: Set<String> get() = emptySet()`），那时新增二级页不需要动 `:app`。
+
+底栏隐藏后 `LocalBottomBarInset` 自动归零，页面末尾的 `Spacer` 相应收起，不需要页面自己判断。
+
+## 4. 主题层（S4 完成）
+
+```
+LwqTheme(skin, themeMode)          ← 唯一入口，页面不碰上游主题
+├── themeMode.resolveDark(isSystemInDarkTheme()) → darkTheme
+├── Miuix 分支    → MiuixTheme(ThemeController(Dark/Light))
+└── Material3 分支 → MaterialTheme(darkColorScheme/lightColorScheme)
+        ↓ 两支都发布
+LocalLwqTokens (LwqColors / LwqShapes / LwqSpacing) + LocalLwqSkin
+        ↓
+LwqText · LwqButton · LwqCard · LwqNavigationBar · LwqNavigationRail
+```
+
+页面只用 `Lwq*` 组件，禁止直接 import `top.yukonga.miuix.*` 或 `androidx.compose.material3.*` 的可视组件——那样另一个皮肤下必然崩（缺对应上游主题）。
+
+`LwqCard` 默认 `fillMaxWidth()`，且写成 `Modifier.fillMaxWidth().then(modifier)`：**没有这条，卡片在 Column 里会按文字宽度收缩**；而 `then(modifier)` 放后面是为了让调用方显式 `width(...)` 仍能覆盖默认值。
+
+三条实测结论：
+
+1. `MiuixTheme {}` 默认不跟随系统深色，必须显式传 `ThemeController(ColorSchemeMode.Dark/Light)`，否则同一台手机上两支皮肤一深一浅。
+2. M3 的 `colorScheme.surface` 与 `background` 几乎同色（深色下 `#1C1B1F` vs `#141218`），卡片会消失；卡片色改用 `surfaceContainerHigh`。
+3. M3 没有悬浮导航栏原语，Material 皮肤下的 `Floating` 是自绘胶囊。
+
+### 层级类 token（与明暗无关，只与"层级方向"有关）
+
+| token | 浅色 | 深色 | 语义 |
+|---|---|---|---|
+| `background` | `#F7F7F7` | `#000000` | 页面底 |
+| `surface` | `#FFFFFF` | `#1C1C1C` | 卡片 |
+| `surfaceVariant` | `#F2F2F2` | `#2A2A2A` | 卡片内的次级块 |
+| `elevated` | `#FFFFFF` | `#2E2E2E` | 浮层（弹窗/菜单），**永远比卡片亮** |
+| `hairline` | `#14000000` | `#1FFFFFFF` | 浮层 1dp 描边，白底黑底都可见 |
+
+不要用 `surfaceVariant` 当浮层色：它在浅色下比卡片**暗**、深色下比卡片**亮**，方向相反，浅色时会"凹"进卡片里。同理浮层描边不要用 `divider`——浅色下几乎不可见。
+
+## 4.1 设置类界面
+
+`components/LwqSettings.kt` 提供一整套设置脚手架，两套皮肤共用布局，只有容器与尾部控件分支：
+
+| 组件 | Miuix | Material 3 |
+|---|---|---|
+| `LwqScreenTitle` | `BasicText` 27sp SemiBold（两侧通用） | 同左 |
+| `LwqSettingsGroup(title)` | `SmallTitle` + 一张 `Card`（整组合并） | `Text` + 每行独立卡片、8dp 间隙 |
+| `LwqSettingsRow(title, subtitle, icon, trailing)` | 行背景透明，由 Card 提供 | 行自带 `surface` 底 + 16dp 圆角 |
+| `LwqRadioRow` | **不使用**（未选中态不可见） | 整行填充 `primaryContainer` + `RadioButton` |
+| `LwqSelectRow` | 行尾当前值 + `ArrowUpDown`；点开 `Dialog` + 蒙层，卡片定位到行下方 | 同左（本页 M3 用 radio，不用它选皮肤） |
+| `LwqSwitch` / `LwqSwitchRow` | Miuix `Switch` | M3 `Switch` |
+
+`LwqSwitchRow(enabled = false)` 除了把 Switch 置灰，还会把整行的 `onClick` 撤掉——否则行点击是第二个入口，开关灰着却还能切换。
+
+三条实测约束：
+
+1. **Miuix 浅色的 `background` 与 `surface` 都是 `#FFFFFF`**，卡片会彻底隐形。`LwqTheme` 因此自己定页面/卡片色（浅 `#F7F7F7`/`#FFFFFF`，深 `#000000`/`#1C1C1C`），不取上游值。
+2. **`primaryContainer` 也必须自定义**：M3 深色默认是紫色系、Miuix 是饱和亮蓝，做整行高亮都过艳。现用 `#3C4A6B`（深）/`#DCE3FF`（浅）一类的柔和靛蓝。
+3. **Miuix 的 `RadioButton` 未选中态在深灰卡片上几乎不可见**，所以 Miuix 侧的选择控件用下拉/开关，不用 radio。
+4. Miuix `Card` 的内边距叫 `insideMargin`；Miuix 只暴露 `DropdownImpl` / `ListPopupContent` 原语，下拉弹层用 `androidx.compose.ui.window.Popup` 自己拼。
+5. **`Popup` 的 `onDismissRequest` 不消费那次点击**——同一击会继续传给锚点行的 `onClick`，导致「点一下关掉又立刻打开」。`LwqSelectRow` 的处理：行点击用 toggle，且 dismiss 后开 250ms 抑制窗口吃掉这次回声。
+
+## 4.2 动效
+
+`theme/LwqMotion.kt` 是唯一的来源，页面不得自己写 `tween(...)` 的数字：
+
+| 令牌 | Material 3 | Miuix | 用途 |
+|---|---|---|---|
+| `pageEnter` | 220ms | 308ms | 页面进入（水平位移 1/5 屏宽 + 淡入） |
+| `pageExit` | 150ms | 210ms | 页面退出（反向 1/10）、底栏退出 |
+| `overlay` | 180ms | 252ms | 弹层展开（scale 0.92→1，原点在右上角） |
+| `content` | 200ms | 280ms | 底栏进入、选中色渐变、inset 动画 |
+
+曲线统一 `CubicBezierEasing(0.2f, 0f, 0f, 1f)`（快出慢收，不弹跳）。HyperOS settle 得比 Material 晚，所以 Miuix 分支整体 ×1.4——**同一个编舞，只换时钟**，不要为某个皮肤单独改位移量或曲线。
+
+调节节奏只有一个旋钮：`LwqMotion.MiuixScale`。
+
+**滑动方向必须在点击时记录**，不要在 transition lambda 里比较 `initialState` / `targetState`：`popUpTo(start) { saveState }` + `restoreState` 会把 back stack 收起到起始页，两条 route 可能解析成同一个 id，方向判断会恒真。
+
+**系统返回预览已关闭**（`android:enableOnBackInvokedCallback="false"`）。Android 14+ 的 predictive back 会让系统自己绘制返回预览，与 NavHost 的 pop transition 叠加成"旧页半透明压在新页上"的残留。要重新启用它，必须把动画改成跟随手势进度的 `SeekableTransitionState`，不能只是把开关打开。
+
+验证手法（没有录屏工具时）：`settings put global animator_duration_scale 10` 会把 Compose 动画一起放慢，点击后延时截屏即可抓到过渡中间帧；验完记得把三个 scale 都恢复成 1。
+
+## 5. 当前已知缺陷
+
+1. ~~状态栏图标颜色与浅色背景冲突~~ —— S4 已修：`ApplySystemBarAppearance` 用 `tokens.colors.isLight` 设置 `isAppearanceLightStatusBars/NavigationBars`。
+2. ~~液态玻璃尚未实现~~ —— 第 24 轮已把 `miuix-blur` 0.9.4 接到悬浮底栏（见 3.1「液态玻璃」）。剩余：只接了悬浮底栏，`Attached` 底栏 / Dialog 浮层 / 卡片都没接；API 26–32 的降级只有代码兜底、无真机验证；模糊开启时每帧录制整个内容层，滚动流畅度未量化。
+3. `LwqButton` 目前没有用到，属于先建后用；样式细节未打磨。
+4. `featureRegistry` 手写，未接 DI。
+5. `LwqSettingsStore` 是进程级单例 + SharedPreferences，没有 ViewModel 隔离，也尚未与其他设置项统一。
+6. 平板上尚未重装验证双皮肤（`Expanded` 双栏 + Rail 的皮肤切换）。
+
+## 5. 构建
+
+```powershell
+$env:JAVA_HOME="E:\Android Studio\jbr"
+$env:GRADLE_USER_HOME="D:\codex\.gradle-home"
+.\gradlew :app:assembleDebug
+```
+
+工程内已生成 wrapper（Gradle 9.6.1），版本统一在 `gradle/libs.versions.toml`。SPIKE 工程在 `spike/probe`，独立构建，不参与本工程。

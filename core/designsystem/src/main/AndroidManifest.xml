@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+      miuix-blur declares minSdk 33 because its whole pipeline is RenderEffect-based.
+      We keep minSdk 26: the library itself gates every path on
+      `isRuntimeShaderSupported()` (Android API 33+), and `Modifier.drawBackdrop`'s
+      `enabled` argument is ANDed with it, so on 26-32 the GPU path is never entered.
+      LwqGlass additionally refuses to install the backdrop at all below 33.
+    -->
+    <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
+
+</manifest>
