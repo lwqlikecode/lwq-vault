@@ -5,6 +5,49 @@
 
 ---
 
+## 2026-11-23 · 第 25 轮｜液态玻璃选中球 + 底栏跟手拖动
+
+**需求**
+YG 给了一张参考图：底栏是一颗**凸起的玻璃球**包住选中项，球能左右滑动。
+
+**勘察结论（决定了整个做法）**
+`FloatingNavigationBarItem` 的源码里**没有任何选中指示器**——它只是 `Column { Image(icon) }`，选中态仅体现为 tint 透明度（未选中 0.4 alpha）。所以那颗球不是"改造"，是从零新增。另外 `FloatingNavigationBar` 会把胶囊裁到 pill、内容又塞在一个带 padding 的 Row 里，装不下"胶囊 → 球 → 图标"这个层次。**结论：Miuix + Floating 这一支自绘**，其余分支不动。
+
+**做了什么**
+- 新增 `navigation/LwqFloatingNavBar.kt`：自绘胶囊 + 液态玻璃球 + 等宽图标文字。
+  - 层次：胶囊（玻璃） → 球（玻璃，68dp，故意高于 58dp 的胶囊） → 图标文字
+  - 球位置用 `Animatable<Float>` 存"浮点 tab 索引"：`animateTo` 自身互斥取消上一次吸附，`snapTo` 取消被拖动打断的吸附，不用手工管 Job
+  - 手势 `detectHorizontalDragGestures`：拖动时球跟手；`stretch` 做低通滤波后驱动 `scaleX/scaleY`，横向拉伸 20%、纵向压缩 10%，松手回弹成圆
+  - 松手把拖动终点 `snapTo` 进 Animatable 再清 `dragPx`，避免球跳回按下位置；最近 tab 变化时 `onSelect`
+  - tab 等宽（`weight(1f)`），所以每个 tab 中心能直接由节点宽度算出，不需要逐项 `onGloballyPositioned`
+- `LwqNavBar.kt`：Miuix 的 Floating 分支改为调用它；`glassTint` 移入新文件；删掉不再用的 `FloatingNavigationBar`/`FloatingNavigationBarItem`/`Color`/`LwqTokens` import
+- `BaokuApp.kt`：浮动底栏容器补 26dp 底部间距（原来由 `FloatingNavigationBar` 内建），并**把页面背景画进被录制的那一层**
+
+**产物**
+`core/designsystem/.../navigation/LwqFloatingNavBar.kt`（新增）、`navigation/LwqNavBar.kt`、`app/.../BaokuApp.kt`。
+
+**怎么验的**（真机 9f0b9bce / Android 17）
+1. 深色：球在「待办」上凸出胶囊上下、比胶囊亮一档、有描边。
+2. `motionevent DOWN/MOVE×3` 分步拖动、**按住期间**截图：球已滑到「日历」上方并被**横向拉成椭圆**——跟手与液态形变同时生效。
+3. `UP` 后：球吸附到「日历」并恢复圆形，页面切到日历页、选中态跟着变。
+4. 点击「设置」：球滑过去、页面切换，说明拖动没有吞掉点击。
+5. 浅色：白球 + 投影凸在白磨砂胶囊上，边界清楚。
+6. 关掉模糊：球变成纯色高亮（`ballFallback`）仍清晰可见，胶囊回纯色。
+7. Material 3 皮肤：底栏仍是原来的自绘纯色胶囊、无球、无崩溃。
+8. `logcat` 无 FATAL、无 ANR。
+
+**踩到的新坑**
+1. **`Modifier.layerBackdrop` 只录它下游的绘制。** 原来 `lwqGlassSource` 挂在 `Row` 上，而页面背景色画在**父 Box** 上——`Row` 本身是透明的，于是录进 layer 的只有卡片和文字，大片空白。模糊把空白混进来，浅色下胶囊直接变成灰色，还多出一条白线。深色下"透明≈黑"，正好是底栏该有的样子，所以第 24 轮完全没暴露。修法：在 `lwqGlassSource` **之后**给容器补一层 `.background(tokens.colors.background)`，让它落进录制范围。
+2. **白球叠白胶囊会消失。** 浅色页面是 `#F7F7F7`、卡片 `#FFFFFF`，胶囊 tint 0.55 白会把两者一起拉平成纯白，球再白就分不出来了。三处一起调：胶囊 tint 降到 0.34（保住背景的灰）、球 tint 抬到 0.90、给球加 `shadow(6.dp)`——最后靠**投影**而不是颜色证明球是凸起的。
+3. 球的 `graphicsLayer { scaleX/scaleY }` 会让球内的 backdrop 采样错位（`drawBackdrop` 的 `layerBlock` 参数就是用来反向补偿这个的，目前没传）。因为球内只有模糊、没有可辨识结构，肉眼看不出来，先记着。
+
+**遗留**
+- 球内没有折射/放大，参考图那种"玻璃珠透镜"观感做不到（库不提供，自研 AGSL 是另一个量级）。
+- 拖动只做了水平拖动 + 吸附，没有惯性甩动（fling）。
+- 平板未验证。
+
+---
+
 ## 2026-11-23 · 第 24 轮｜液态玻璃接入（Miuix 悬浮底栏）
 
 **做了什么**

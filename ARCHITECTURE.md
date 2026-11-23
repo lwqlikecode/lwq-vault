@@ -59,7 +59,7 @@ class XxxFeature : FeatureEntry {
 | 样式 | 组件 | 表现 |
 |---|---|---|
 | `Attached` | Miuix `NavigationBar` | 全宽贴底，带分隔线，图标 + 文字 |
-| `Floating` | Miuix `FloatingNavigationBar` | 圆角胶囊浮在内容之上，内容从下方穿过 |
+| `Floating` | `LwqFloatingNavBar`（自绘） | 圆角胶囊浮在内容之上，内容从下方穿过；选中项上有一颗可左右拖动的玻璃球 |
 
 **滚动页面必须给末尾留 inset，否则最后一项会被胶囊压住。** 做法是 `:app` 通过 `LocalBottomBarInset` 提供值（浮动样式 120dp，其余 0），页面在自己的滚动内容末尾放 `Spacer(Modifier.height(LocalBottomBarInset.current + 16.dp))`。
 
@@ -71,11 +71,25 @@ class XxxFeature : FeatureEntry {
 
 图标来自 `top.yukonga.miuix.kmp:miuix-icons:0.9.4`（156 个图标），导航用 `MiuixIcons.Regular.{Tasks, Months, Settings}`，由各 feature 自己在 `FeatureEntry.icon` 里提供——`:app` 不需要认识任何具体图标。
 
-### Miuix FloatingNavigationBar 的坑（已核实源码）
+### 浮动底栏为什么自绘（`LwqFloatingNavBar`）
+
+第 25 轮换成自绘。三条都是源码核实过的事实，不是偏好：
+
+1. **`FloatingNavigationBarItem` 没有任何选中指示器**。它只是 `Column { Image(icon) }`，选中态仅体现为 tint 透明度（未选中 0.4 alpha）。所以那颗玻璃球无论如何都得我们自己画。
+2. **`FloatingNavigationBar` 会把胶囊裁到 pill**（`placeWithLayer(layerBlock = clip+shape)`），而球要比胶囊高、上下溢出，会被裁掉。
+3. 它的内容塞在一个带 padding 的 `Row` 里，而我们要的层次是 `胶囊 → 球 → 图标`，插不进去。
+
+自绘丢掉的只有 Miuix 的按压透明度（已按同样规则自己实现）与 squircle 背景；胶囊形状、阴影、尺寸本来就是我们定的。
+
+手势：`detectHorizontalDragGestures`，球位置存成"浮点 tab 索引"的 `Animatable<Float>`——`animateTo` 自带互斥会取消上一次吸附，`snapTo` 会取消被拖动打断的吸附，不需要手工管理 Job。松手先把拖动终点 `snapTo` 进去再清 `dragPx`，否则球会跳回按下位置。tab 等宽（`weight(1f)`），所以中心位置能直接由节点宽度算出，不必逐项 `onGloballyPositioned`。
+
+**球必须明显比胶囊亮**：两者采样的是同一份 backdrop、同一个核，tint 接近就会糊成一片（第 25 轮第一版就是这样，球几乎看不见）。最终靠三件一起：胶囊 tint 0.34（浅色）、球 tint 0.90、球带 `shadow(6.dp)`——**浅色下真正证明"凸起"的是投影而不是颜色**，因为白球压白磨砂再怎么调色都分不开。
+
+### Miuix FloatingNavigationBar 的坑（已核实源码，现仅作记录）
 
 `FloatingNavigationBar` **不把传入的 `modifier` 用在最外层**。它外层是 `Column(Modifier.fillMaxWidth()…)`，传入的 modifier 被 `.then(modifier)` 挂在内层胶囊 `Row` 上（`NavigationBar.kt:303-350`）。后果：`Modifier.align(Alignment.BottomCenter)` 完全无效，组件会贴到父容器左上角。
 
-正确用法：垂直位置由父容器决定——外面套一层 `Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter)`；水平位置由它自己的 `horizontalAlignment` 参数决定。
+第 25 轮起浮动底栏已自绘，这条不再影响本项目；留档是因为它同样是"为什么自绘"的理由之一。
 
 `NavigationBar`（贴底版）没有这个问题，它的 `modifier` 正常作用于最外层 `Column`。
 
@@ -99,11 +113,16 @@ class XxxFeature : FeatureEntry {
 
 我们保留 minSdk 26，并在 `rememberLwqGlassController` 里再拦一道：API < 33 直接返回 null，连 `layerBackdrop` 都不挂。
 
-三条实测坑：
+四条实测坑：
 
-1. **`drawBlurredBackdrop()` 只 `drawLayer()`，不按 shape 裁剪**，模糊层是矩形。调用方必须先 `Modifier.clip(shape)`（`lwqGlassSurface` 内部已做），否则玻璃片从圆角四角溢出去。
-2. **首帧 `drawBackdrop` 什么都不画**：`LayerBackdrop.drawBackdrop` 拿不到 `layerCoordinates` 就 `return`。所以胶囊那层 `color` 必须保持不透明当兜底，不能图省事传 `Color.Transparent`，否则会透明裸露一瞬。
-3. **`FloatingNavigationBar` 的 modifier 挂在胶囊 Row 上**（`squircleBackground` 之后、`padding(horizontal)` 之前），尺寸恰好等于胶囊本身——3.1 里记的那条"缺陷"在这里正好是优势：`drawBackdrop` 只覆盖胶囊，不会波及整条全宽 Column。
+1. **`layerBackdrop` 只录制它下游的绘制。** 这是最容易踩的一条：如果被采样的容器自身透明、页面背景画在它的父级，录进 layer 的就只有卡片和文字，大片区域是空白。模糊会把空白混进来，浅色下胶囊直接发灰（还带一条莫名的白线），而深色下"空白≈黑"恰好是底栏该有的样子，问题完全被掩盖。做法：在 `lwqGlassSource` **之后**给该容器补 `.background(tokens.colors.background)`：
+
+   ```kotlin
+   Row(Modifier.fillMaxSize().lwqGlassSource(glass).background(tokens.colors.background))
+   ```
+2. **`drawBlurredBackdrop()` 只 `drawLayer()`，不按 shape 裁剪**，模糊层是矩形。调用方必须先 `Modifier.clip(shape)`（`lwqGlassSurface` 内部已做），否则玻璃片从圆角四角溢出去。
+3. **首帧 `drawBackdrop` 什么都不画**：`LayerBackdrop.drawBackdrop` 拿不到 `layerCoordinates` 就 `return`。所以每个玻璃表面底下都必须有一层不透明兜底，不能图省事传 `Color.Transparent`，否则会透明裸露一瞬。
+4. 同一份 backdrop 上挂多个表面是允许的（胶囊 + 球各一个），但 **tint 必须拉开差距**，否则两个表面糊成一片——详见 3.1「浮动底栏为什么自绘」。
 
 `0.9.5-beta` 把 `highlight/*`、`RuntimeShaderCache`、`sensor/DeviceTilt` 整体拆去了 `miuix-glass`（beta-only）。要玻璃高光就得留在 0.9.4——这是不引入 beta 的硬理由，不只是版本号洁癖。
 

@@ -134,7 +134,19 @@ fun BaokuApp() {
             // The container the floating capsule samples. It spans the full content area,
             // so the capsule's own rect falls inside it and scrolled rows genuinely pass
             // underneath instead of being covered by an opaque plate.
-            Row(Modifier.fillMaxSize().lwqGlassSource(glass)) {
+            //
+            // The page background is repainted *inside* the recorded layer on purpose.
+            // `layerBackdrop` only captures what is drawn below it in the modifier chain, so
+            // a transparent container records just cards and text, leaving most of the layer
+            // empty - the blur then mixes in that emptiness and the capsule turns grey. Dark
+            // mode hid this (transparent reads as black, which is what the bar should look
+            // like there); light mode exposed it immediately.
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .lwqGlassSource(glass)
+                    .background(tokens.colors.background),
+            ) {
                 if (mode != LwqLayoutMode.Compact) {
                     LwqNavigationRail(
                         items = navItems,
@@ -209,10 +221,15 @@ fun BaokuApp() {
                 exit = fadeOut(LwqMotion.pageExit(skin)) +
                     slideOutVertically(LwqMotion.pageExit(skin)) { it },
             ) {
-                // Floating bars fill their parent's width and position themselves
-                // horizontally, so vertical anchoring has to come from this overlay.
+                // The capsule fills the width and anchors itself horizontally, so vertical
+                // placement comes from this overlay. The bottom padding is what the old
+                // FloatingNavigationBar used to add internally (26dp above the navigation
+                // inset); the glass bead is 3dp taller than the capsule on each side, so it
+                // needs that room too.
                 Box(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = 26.dp),
                     contentAlignment = Alignment.BottomCenter,
                 ) {
                     LwqNavigationBar(

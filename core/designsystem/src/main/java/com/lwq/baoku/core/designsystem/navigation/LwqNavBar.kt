@@ -21,18 +21,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.lwq.baoku.core.designsystem.LwqSkin
 import com.lwq.baoku.core.designsystem.glass.LwqGlassController
-import com.lwq.baoku.core.designsystem.glass.lwqGlassSurface
 import com.lwq.baoku.core.designsystem.theme.LocalLwqSkin
 import com.lwq.baoku.core.designsystem.theme.LocalLwqTokens
 import com.lwq.baoku.core.designsystem.theme.LwqMotion
-import com.lwq.baoku.core.designsystem.theme.LwqTokens
-import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
-import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarDisplayMode
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
@@ -53,21 +48,6 @@ data class LwqNavItem(
 )
 
 /**
- * Colour laid over the blurred backdrop.
- *
- * Light mode frosts towards white, which is what makes content behind the capsule read as
- * "seen through glass". Dark mode only lifts a little: a strong white wash over a black
- * page turns the capsule into a flat grey slab and destroys the depth it is there to
- * create.
- */
-private fun glassTint(tokens: LwqTokens): Color =
-    if (tokens.colors.isLight) {
-        Color.White.copy(alpha = 0.55f)
-    } else {
-        Color.White.copy(alpha = 0.08f)
-    }
-
-/**
  * How much room a scrollable screen must leave at the very end of its content so the
  * floating bar never sits on top of the last item.
  *
@@ -84,9 +64,10 @@ val LocalBottomBarInset = compositionLocalOf { 0.dp }
 /**
  * Bottom navigation in either anchoring style, in whichever skin is active.
  *
- * Miuix branch uses Miuix's own bar components (they carry the press/indicator
- * behaviour); Material branch uses Material3's NavigationBar for the attached case and
- * a hand-built capsule for the floating one, because Material3 has no floating variant.
+ * Miuix: the attached style uses Miuix's `NavigationBar`; the floating style is drawn by
+ * [MiuixFloatingNavBar], because the liquid highlight ball needs layered drawing and a
+ * capsule that does not clip it. Material: `NavigationBar` for the attached case and a
+ * hand-built capsule for the floating one, since Material3 has no floating variant.
  *
  * @param glass liquid-glass controller for the floating capsule. Null (the default, and
  *   always the case outside the Miuix skin) keeps the plain opaque bar.
@@ -134,41 +115,15 @@ private fun MiuixNavBar(
             }
         }
 
-        // FloatingNavigationBar ignores the modifier it is given for its outer Column -
-        // it is applied to the inner capsule Row instead (NavigationBar.kt:303-350), so
-        // vertical anchoring has to come from the parent.
-        //
-        // That quirk is exactly what glass needs: the modifier lands on the capsule, sized
-        // to the pill and after its squircle background, so drawBackdrop covers precisely
-        // the capsule and nothing of the full-width column around it.
-        LwqNavBarStyle.Floating -> FloatingNavigationBar(
-            modifier = modifier.then(
-                Modifier.lwqGlassSurface(
-                    controller = glass,
-                    shape = RoundedCornerShape(tokens.shapes.pill),
-                    tint = glassTint(tokens),
-                ),
-            ),
-            // Left opaque on purpose. The blurred plate is drawn over this fill, so an
-            // opaque colour costs nothing visually - and it is the only thing standing in
-            // during the first frame, when the backdrop has no recorded layer yet and
-            // drawBackdrop draws nothing at all.
-            color = tokens.colors.surface,
-            cornerRadius = tokens.shapes.pill,
-            horizontalAlignment = Alignment.CenterHorizontally,
-            shadowElevation = 12.dp,
-            showDivider = false,
-            defaultWindowInsetsPadding = false,
-            content = {
-                items.forEach { item ->
-                    FloatingNavigationBarItem(
-                        selected = item.id == currentId,
-                        onClick = { onSelect(item) },
-                        icon = item.icon,
-                        label = item.label,
-                    )
-                }
-            },
+        // Miuix's FloatingNavigationBar cannot host the liquid highlight ball (it clips to
+        // the pill and its item draws no indicator at all), so the floating capsule is
+        // drawn by LwqFloatingNavBar — see that file for the full reasoning.
+        LwqNavBarStyle.Floating -> MiuixFloatingNavBar(
+            items = items,
+            currentId = currentId,
+            onSelect = onSelect,
+            modifier = modifier,
+            glass = glass,
         )
     }
 }
