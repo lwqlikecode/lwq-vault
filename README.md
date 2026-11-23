@@ -31,6 +31,17 @@ $env:GRADLE_USER_HOME="D:\codex\.gradle-home"
 adb install -r -t app\build\outputs\apk\debug\app-debug.apk
 ```
 
+## 版本控制
+
+本机仓库，主分支 `main`。
+
+不提交：`build/`、`.gradle/`、`.kotlin/`、`.idea/`、`*.iml`、`captures/`、`local.properties`。
+提交：`gradle/wrapper/` 整个目录（含 `gradle-wrapper.jar`——少了它 `gradlew` 直接跑不起来）、`spike/probe` 的源码。
+
+`.gitattributes` 把仓库行尾统一成 LF，只有 `*.bat` 留 CRLF（cmd.exe 用裸 LF 会解析错）。
+
+⚠️ `gradle.properties` 里的 `org.gradle.java.home=E:\Android Studio\jbr` 是**本机**的 JDK 路径，会随仓库一起走，换机器构建前先改这一行。`local.properties` 的 `sdk.dir` 同理，但它已被忽略，需要在新机器上重建。
+
 ## 文档
 
 | 文件 | 内容 |
