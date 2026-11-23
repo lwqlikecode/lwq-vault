@@ -83,6 +83,8 @@ class XxxFeature : FeatureEntry {
 
 手势：`detectHorizontalDragGestures`，球位置存成"浮点 tab 索引"的 `Animatable<Float>`——`animateTo` 自带互斥会取消上一次吸附，`snapTo` 会取消被拖动打断的吸附，不需要手工管理 Job。松手先把拖动终点 `snapTo` 进去再清 `dragPx`，否则球会跳回按下位置。tab 等宽（`weight(1f)`），所以中心位置能直接由节点宽度算出，不必逐项 `onGloballyPositioned`。
 
+**胶囊宽度是 `TabWidth × tab 数`，不铺满屏幕。** 三个 tab 摊在整条屏宽上时，每格周围都是空玻璃，整条读起来是一块长板而不是药丸。上限仍是 `maxWidth - 2×16dp`，超过时退化成等分可用宽度，所以加功能不会顶出屏幕。调宽窄只改 `TabWidth`（现 88dp）这一个常量，`slotWidthPx` 与球的位置会跟着走。
+
 **球必须明显比胶囊亮**：两者采样的是同一份 backdrop、同一个核，tint 接近就会糊成一片（第 25 轮第一版就是这样，球几乎看不见）。最终靠三件一起：胶囊 tint 0.34（浅色）、球 tint 0.90、球带 `shadow(6.dp)`——**浅色下真正证明"凸起"的是投影而不是颜色**，因为白球压白磨砂再怎么调色都分不开。
 
 ### Miuix FloatingNavigationBar 的坑（已核实源码，现仅作记录）

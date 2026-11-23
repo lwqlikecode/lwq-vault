@@ -18,8 +18,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,6 +61,17 @@ import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 private val CapsuleHeight = 58.dp
 
 /**
+ * Width of one tab, and therefore the whole capsule: `TabWidth * items.size`.
+ *
+ * The capsule hugs its tabs rather than stretching edge to edge. With only a handful of tabs
+ * a full-width pill leaves every slot floating in empty glass and the bar reads as one long
+ * slab; sizing it to the content is what makes it look like a floating object again. The
+ * width is capped at the available space in [MiuixFloatingNavBar], so adding features can
+ * never push it off screen.
+ */
+private val TabWidth = 88.dp
+
+/**
  * The liquid highlight that rides over the selected tab.
  *
  * Deliberately taller than the capsule so it rises above the pill's top and bottom edges,
@@ -69,7 +80,9 @@ private val CapsuleHeight = 58.dp
  */
 private val BallSize = 68.dp
 
+/** Keeps the capsule off the screen edges even when its tabs would fill the whole width. */
 private val NavBarHorizontalMargin = 16.dp
+
 private val NavIconSize = 22.dp
 private val NavLabelSize = 10.sp
 
@@ -141,143 +154,151 @@ internal fun MiuixFloatingNavBar(
     val lastIndex = (items.size - 1).toFloat()
 
     BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = NavBarHorizontalMargin)
-            .height(CapsuleHeight)
-            .pointerInput(items.size) {
-                // Read the node's own width: it already excludes the horizontal margin.
-                val slot = if (items.size <= 1) 1f else size.width.toFloat() / items.size
-                detectHorizontalDragGestures(
-                    onDragStart = {
-                        dragging = true
-                        dragPx = 0f
-                    },
-                    onHorizontalDrag = { change, dragAmount ->
-                        change.consume()
-                        dragPx += dragAmount
-                        // Low-pass the per-event delta: raw deltas jitter, and the streak
-                        // should hold its direction for a beat after the finger slows.
-                        stretch = (stretch * 0.55f + (dragAmount / slot) * 0.9f)
-                            .coerceIn(-1f, 1f)
-                    },
-                    onDragEnd = {
-                        val released = (ball.value + dragPx / slot).coerceIn(0f, lastIndex)
-                        val target = released.roundToInt().coerceIn(0, items.size - 1)
-                        scope.launch {
-                            // Hand the drag's end position to the Animatable before clearing
-                            // the drag offset, so the ball does not jump back to where it was
-                            // when the finger touched down.
-                            ball.snapTo(released)
-                            dragging = false
-                            dragPx = 0f
-                            ball.animateTo(target.toFloat(), LwqMotion.content<Float>(LwqSkin.Miuix))
-                        }
-                        if (items[target].id != currentId) onSelect(items[target])
-                    },
-                    onDragCancel = {
-                        scope.launch {
-                            val target = (ball.value + dragPx / slot).coerceIn(0f, lastIndex)
-                            ball.snapTo(target)
-                            dragging = false
-                            dragPx = 0f
-                            ball.animateTo(target.roundToInt().toFloat(), LwqMotion.content<Float>(LwqSkin.Miuix))
-                        }
-                    },
-                )
-            },
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
     ) {
-        val slotWidthPx = if (items.size == 0) 0f else constraints.maxWidth.toFloat() / items.size
-
-        // 1) Capsule. Opaque fallback first: on the very first frame the backdrop has no
-        //    recorded layer yet and drawBackdrop draws nothing at all.
-        Box(
-            Modifier
-                .matchParentSize()
-                .shadow(12.dp, pill, clip = false)
-                .background(tokens.colors.surface, pill)
-                .lwqGlassSurface(
-                    controller = glass,
-                    shape = pill,
-                    tint = glassTint(tokens),
-                ),
+        // Hug the tabs, but never wider than the screen allows.
+        val capsuleWidth = minOf(
+            TabWidth * items.size,
+            maxWidth - NavBarHorizontalMargin * 2,
         )
+        val slotWidthPx = with(density) { capsuleWidth.toPx() } / items.size
 
-        // 2) Liquid highlight. Sits above the capsule but below the icons.
         Box(
-            Modifier
-                .align(Alignment.CenterStart)
-                .offset {
-                    val dragged = if (dragging && slotWidthPx > 0f) dragPx / slotWidthPx else 0f
-                    val pos = (ball.value + dragged).coerceIn(0f, lastIndex)
-                    val center = pos * slotWidthPx + slotWidthPx / 2f
-                    IntOffset((center - ballPx / 2f).roundToInt(), 0)
-                }
-                .size(BallSize)
-                .graphicsLayer {
-                    // Liquid: stretch along the travel direction, squeeze across it, so the
-                    // bead reads as a volume being dragged rather than a disc sliding.
-                    scaleX = 1f + abs(stretch) * 0.20f
-                    scaleY = 1f - abs(stretch) * 0.10f
-                }
-                // Cast onto the capsule. On a light page the bead and the capsule are both
-                // near-white, so this shadow - not colour - is what proves the bead is a
-                // raised object. Inside graphicsLayer so it stretches with the bead.
-                .shadow(6.dp, CircleShape, clip = false)
-                .background(ballFallback(tokens), CircleShape)
-                .lwqGlassSurface(
-                    controller = glass,
-                    shape = CircleShape,
-                    tint = ballTint(tokens),
-                    blurRadius = BallBlurRadius,
-                )
-                // Painted over the blur+tint, so the bead reads as lit from above.
-                .background(ballSheen(tokens), CircleShape)
-                // The library's own edge highlight is tuned for card-sized surfaces and
-                // all but vanishes on a 68dp disc; this is what actually separates the bead
-                // from the capsule behind it.
-                .border(0.9.dp, ballEdge(tokens), CircleShape),
-        )
+            modifier = Modifier
+                .width(capsuleWidth)
+                .height(CapsuleHeight)
+                .pointerInput(items.size, slotWidthPx) {
+                    val slot = if (items.size <= 1) 1f else slotWidthPx
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            dragging = true
+                            dragPx = 0f
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            dragPx += dragAmount
+                            // Low-pass the per-event delta: raw deltas jitter, and the streak
+                            // should hold its direction for a beat after the finger slows.
+                            stretch = (stretch * 0.55f + (dragAmount / slot) * 0.9f)
+                                .coerceIn(-1f, 1f)
+                        },
+                        onDragEnd = {
+                            val released = (ball.value + dragPx / slot).coerceIn(0f, lastIndex)
+                            val target = released.roundToInt().coerceIn(0, items.size - 1)
+                            scope.launch {
+                                // Hand the drag's end position to the Animatable before clearing
+                                // the drag offset, so the ball does not jump back to where it was
+                                // when the finger touched down.
+                                ball.snapTo(released)
+                                dragging = false
+                                dragPx = 0f
+                                ball.animateTo(target.toFloat(), LwqMotion.content<Float>(LwqSkin.Miuix))
+                            }
+                            if (items[target].id != currentId) onSelect(items[target])
+                        },
+                        onDragCancel = {
+                            scope.launch {
+                                val target = (ball.value + dragPx / slot).coerceIn(0f, lastIndex)
+                                ball.snapTo(target)
+                                dragging = false
+                                dragPx = 0f
+                                ball.animateTo(target.roundToInt().toFloat(), LwqMotion.content<Float>(LwqSkin.Miuix))
+                            }
+                        },
+                    )
+                },
+        ) {
+            // 1) Capsule. Opaque fallback first: on the very first frame the backdrop has no
+            //    recorded layer yet and drawBackdrop draws nothing at all.
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .shadow(12.dp, pill, clip = false)
+                    .background(tokens.colors.surface, pill)
+                    .lwqGlassSurface(
+                        controller = glass,
+                        shape = pill,
+                        tint = glassTint(tokens),
+                    ),
+            )
 
-        // 3) Icons + labels, evenly divided, so every tab centre is predictable from the
-        //    node width alone - no per-item onGloballyPositioned bookkeeping needed.
-        Row(Modifier.fillMaxSize()) {
-            items.forEach { item ->
-                val selected = item.id == currentId
-                val contentColor by animateColorAsState(
-                    targetValue = if (selected) tokens.colors.primary else tokens.colors.textSecondary,
-                    animationSpec = LwqMotion.content(LwqSkin.Miuix),
-                    label = "navItemColor",
-                )
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .selectable(
-                            selected = selected,
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            role = Role.Tab,
-                            onClick = { onSelect(item) },
-                        ),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    MiuixIcon(
-                        imageVector = item.icon,
-                        contentDescription = item.label,
-                        modifier = Modifier.size(NavIconSize),
-                        tint = contentColor,
+            // 2) Liquid highlight. Sits above the capsule but below the icons.
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .offset {
+                        val dragged = if (dragging && slotWidthPx > 0f) dragPx / slotWidthPx else 0f
+                        val pos = (ball.value + dragged).coerceIn(0f, lastIndex)
+                        val center = pos * slotWidthPx + slotWidthPx / 2f
+                        IntOffset((center - ballPx / 2f).roundToInt(), 0)
+                    }
+                    .size(BallSize)
+                    .graphicsLayer {
+                        // Liquid: stretch along the travel direction, squeeze across it, so the
+                        // bead reads as a volume being dragged rather than a disc sliding.
+                        scaleX = 1f + abs(stretch) * 0.20f
+                        scaleY = 1f - abs(stretch) * 0.10f
+                    }
+                    // Cast onto the capsule. On a light page the bead and the capsule are both
+                    // near-white, so this shadow - not colour - is what proves the bead is a
+                    // raised object. Inside graphicsLayer so it stretches with the bead.
+                    .shadow(6.dp, CircleShape, clip = false)
+                    .background(ballFallback(tokens), CircleShape)
+                    .lwqGlassSurface(
+                        controller = glass,
+                        shape = CircleShape,
+                        tint = ballTint(tokens),
+                        blurRadius = BallBlurRadius,
                     )
-                    Spacer(Modifier.height(1.dp))
-                    BasicText(
-                        text = item.label,
-                        style = TextStyle(
-                            fontSize = NavLabelSize,
-                            color = contentColor,
-                            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                        ),
+                    // Painted over the blur+tint, so the bead reads as lit from above.
+                    .background(ballSheen(tokens), CircleShape)
+                    // The library's own edge highlight is tuned for card-sized surfaces and
+                    // all but vanishes on a 68dp disc; this is what actually separates the bead
+                    // from the capsule behind it.
+                    .border(0.9.dp, ballEdge(tokens), CircleShape),
+            )
+
+            // 3) Icons + labels, evenly divided, so every tab centre is predictable from the
+            //    capsule width alone - no per-item onGloballyPositioned bookkeeping needed.
+            Row(Modifier.fillMaxSize()) {
+                items.forEach { item ->
+                    val selected = item.id == currentId
+                    val contentColor by animateColorAsState(
+                        targetValue = if (selected) tokens.colors.primary else tokens.colors.textSecondary,
+                        animationSpec = LwqMotion.content(LwqSkin.Miuix),
+                        label = "navItemColor",
                     )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .selectable(
+                                selected = selected,
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Tab,
+                                onClick = { onSelect(item) },
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        MiuixIcon(
+                            imageVector = item.icon,
+                            contentDescription = item.label,
+                            modifier = Modifier.size(NavIconSize),
+                            tint = contentColor,
+                        )
+                        Spacer(Modifier.height(1.dp))
+                        BasicText(
+                            text = item.label,
+                            style = TextStyle(
+                                fontSize = NavLabelSize,
+                                color = contentColor,
+                                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                            ),
+                        )
+                    }
                 }
             }
         }
