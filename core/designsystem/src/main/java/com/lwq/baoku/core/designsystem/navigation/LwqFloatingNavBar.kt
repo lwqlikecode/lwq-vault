@@ -220,6 +220,20 @@ internal fun MiuixFloatingNavBar(
                         controller = glass,
                         shape = pill,
                         tint = glassTint(tokens),
+                    )
+                    // Glass-only surface cues. Blur alone is invisible whenever the page
+                    // behind the bar is empty - a blurred black page is still black, which
+                    // made the switch look like a no-op (measured: #141414 vs #1C1C1C, a 3%
+                    // luminance step). A lit top edge and a rim give the surface a texture
+                    // that does not depend on what happens to be behind it.
+                    .then(
+                        if (glass != null) {
+                            Modifier
+                                .background(capsuleSheen(tokens), pill)
+                                .border(1.dp, capsuleRim(tokens), pill)
+                        } else {
+                            Modifier
+                        },
                     ),
             )
 
@@ -318,9 +332,50 @@ internal fun MiuixFloatingNavBar(
  */
 internal fun glassTint(tokens: LwqTokens): Color =
     if (tokens.colors.isLight) {
-        Color.White.copy(alpha = 0.34f)
+        // A *dark* wash, not white. The blur of a #F7F7F7 page is #F7F7F7, so any white tint
+        // pushes the capsule towards #FFFFFF - which is exactly the plain fill it is supposed
+        // to be distinguishable from. Sinking it a little puts the glass below pure white and
+        // keeps the sheen free to lift the top edge back.
+        Color.Black.copy(alpha = 0.03f)
     } else {
-        Color.White.copy(alpha = 0.08f)
+        // Mirror image: black page, so lift instead of sink.
+        Color.White.copy(alpha = 0.06f)
+    }
+
+/**
+ * Top-lit band across the glass capsule.
+ *
+ * The two skins need opposite treatments, and it took a pixel measurement to see it:
+ *
+ * - Dark: the blur of a black page is black, so the capsule has to be built out of light -
+ *   a broad gradient rising from the fill colour to a lit top edge. Uniform fill = plain,
+ *   graded fill = glass.
+ * - Light: the blur of an #F7F7F7 page is already brighter than anything worth adding, and
+ *   a white sheen simply cancels the slight sink that distinguishes glass from the pure
+ *   white plain fill. So light keeps only a thin specular line at the very top and leaves
+ *   the body to the tint.
+ */
+private fun capsuleSheen(tokens: LwqTokens): Brush =
+    if (tokens.colors.isLight) {
+        Brush.verticalGradient(
+            0.0f to Color.White.copy(alpha = 0.55f),
+            0.12f to Color.White.copy(alpha = 0.06f),
+            1.0f to Color.Transparent,
+        )
+    } else {
+        Brush.verticalGradient(
+            0.0f to Color.White.copy(alpha = 0.34f),
+            0.45f to Color.White.copy(alpha = 0.10f),
+            1.0f to Color.Transparent,
+        )
+    }
+
+/** 1dp glass rim: on a light page this, not the fill, is what separates glass from plain. */
+private fun capsuleRim(tokens: LwqTokens): Color =
+    if (tokens.colors.isLight) {
+        Color.Black.copy(alpha = 0.14f)
+    } else {
+        Color.White.copy(alpha = 0.20f)
     }
 
 /** Opaque fill for the ball, shown while the backdrop is not ready or glass is off. */
