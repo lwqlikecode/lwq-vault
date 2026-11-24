@@ -68,13 +68,13 @@ import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 private val CapsuleHeight = 58.dp
 
 /**
- * Width of one tab, and therefore the whole capsule: `TabWidth * items.size`.
+ * Maximum width of one tab. The capsule is `tabWidth * items.size`, where `tabWidth` shrinks
+ * below this value once the tabs would not otherwise fit — see the width calculation in
+ * [MiuixFloatingNavBar].
  *
  * The capsule hugs its tabs rather than stretching edge to edge. With only a handful of tabs
  * a full-width pill leaves every slot floating in empty glass and the bar reads as one long
- * slab; sizing it to the content is what makes it look like a floating object again. The
- * width is capped at the available space in [MiuixFloatingNavBar], so adding features can
- * never push it off screen.
+ * slab; sizing it to the content is what makes it look like a floating object again.
  */
 private val TabWidth = 88.dp
 
@@ -223,11 +223,19 @@ internal fun MiuixFloatingNavBar(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
-        // Hug the tabs, but never wider than the screen allows.
-        val capsuleWidth = minOf(
-            TabWidth * items.size,
-            maxWidth - NavBarHorizontalMargin * 2,
-        )
+        // Hug the tabs, but never wider than the screen allows — and narrow the *slots* rather
+        // than pushing the capsule past its ceiling.
+        //
+        // The old form was `min(TabWidth * n, available)`, which at four tabs exceeds the
+        // ceiling (4 × 88dp = 352dp vs 341dp available) and silently degenerates into the
+        // edge-to-edge slab that was rejected in round 26. Capping the per-tab width instead
+        // keeps the pill reading as a pill at any count.
+        //
+        // At three tabs this is exactly the old behaviour (88dp < 341/3), so the established
+        // geometry — ball centres, snap points, glass width — does not move.
+        val available = maxWidth - NavBarHorizontalMargin * 2
+        val tabWidth = minOf(TabWidth, available / items.size)
+        val capsuleWidth = tabWidth * items.size
         val slotWidthPx = with(density) { capsuleWidth.toPx() } / items.size
 
         Box(

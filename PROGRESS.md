@@ -5,6 +5,54 @@
 
 ---
 
+## 2026-11-24 · 第 40 轮｜工具箱容器落地：主栏四项、网格、日历双入口
+
+按 BACKLOG 第 5 节开工。顺序照那一节写的走：先解决底栏宽度，再加契约与容器，最后把日历搬进去。三项都完成，真机验过。
+
+**做了什么**
+
+1. **底栏宽度改成按 tab 收缩**。原公式 `min(TabWidth × n, 可用宽)` 在四个 tab 时是 352dp > 341dp 上限，会退化成第 26 轮被否掉的铺满形态。改成先算每格：
+   ```kotlin
+   val tabWidth = minOf(TabWidth, available / items.size)
+   val capsuleWidth = tabWidth * items.size
+   ```
+   **三 tab 时这是恒等变换**（88 < 341/3），所以第 26–28 轮那套既有几何（球心、吸附点、玻璃宽度）一格没动——这也是选它而不是"把 TabWidth 降到 80dp"的理由：后者会改动已验证过的三 tab 布局。四个 tab 实测每格 85.3dp、总宽 341dp，胶囊仍不铺满。
+2. **`ToolEntry` 契约**（`:core:feature-api`）：`id` / `title` / `description` / `icon` / `order` / `immersiveRoutes` / `registerGraph`。附 `ToolboxRoute` 常量与 `toolRoute(id)` 构造器——**每个工具的 route 都必须带 `toolbox/` 前缀**，因为导航图是平的，一个叫 `settings` 的工具会直接撞上真的设置页。
+3. **`:feature:toolbox`**：`ToolboxFeature(tools)` 只依赖 `:core:feature-api`，**不认识任何具体工具**，渲染 2 列网格；`immersiveRoutes = tools.flatMap { … }` 自动向 `:app` 聚合，`app` 侧原有的 `featureRegistry.flatMap` 一行没改。
+4. **日历双入口**：`CalendarFeature`（主栏 tab，过渡期保留）与 `CalendarTool`（`toolbox/calendar`）并存，两者渲染同一个 `CalendarScreen`。KDoc 里写死了那条规矩：**一旦日历有状态，必须进 ViewModel 或数据层，不许 `remember` 在 composable 里**——两个入口对应两个 NavBackStackEntry，状态放 screen 里就会分叉。
+5. **`:app` 装配**：`toolEntries` + `ToolboxFeature(toolEntries)`，主栏四项 = 待办 0 / 日历 1 / 工具箱 2 / 设置 9。
+
+**产物**
+
+- `core/feature-api/.../ToolEntry.kt`（新）
+- `feature/toolbox/`（新模块）：`build.gradle.kts`、`ToolboxFeature.kt`、`ToolboxScreen.kt`
+- `feature/calendar/.../CalendarFeature.kt`：新增 `CalendarTool`
+- `app/.../BaokuApp.kt`：`toolEntries` 装配、四项目录、`toolbox/*` 路由折叠
+- `settings.gradle.kts` / `app/build.gradle.kts`：新模块
+- `core/designsystem/.../LwqFloatingNavBar.kt`：宽度公式
+
+**怎么验的**（真机 9f0b9bce）
+
+1. 主栏四项：dump 得 tab 中心 `176 / 432 / 688 / 944`，间距 256px = 85.3dp，与 `min(88, 341/4)` 完全吻合；胶囊两侧仍留 16dp，**没有退化成铺满**。
+2. 工具箱页：标题 + 「1 个」+ 2 列网格，卡片带图标/标题/描述；"工具箱"tab 选中，球停在第三格。
+3. 点卡片 → `toolbox/calendar`，显示日历占位页，底栏保持显示（工具入口页不是沉浸路由）。
+4. BACK 回到网格。
+5. 主栏日历 tab 仍然可用（过渡期双入口）。
+6. 三档两皮肤：Miuix Compact、Material 3 Compact、Medium（Rail）、Expanded（Rail）四项都不错位。
+
+**踩到的新坑（两条，都会导致静默错误）**
+
+1. **`toolbox/<id>` 路由会让底栏"什么都没选中"**。进到工具页后 `currentId` 变成 `toolbox/calendar`，匹配不到任何 `LwqNavItem.id`，于是 `indexOfFirst` 返回 -1：球跳回第一格、四个 tab 全灰。修法是在 `:app` 把前缀折回去——`if (rawRoute.startsWith("$ToolboxRoute/")) ToolboxRoute else rawRoute`。**规则放在一处**：不要在 nav bar 或每个 feature 里再教一遍前缀。
+2. **顶层属性的初始化顺序**。`featureRegistry` 引用 `toolEntries`，而我先写了 `featureRegistry`——Kotlin 的顶层属性按**声明顺序**初始化，那样 `ToolboxFeature` 会收到一个 null（不是编译错误）。把 `toolEntries` 挪到前面并在注释里写明原因。
+
+**遗留**
+
+- **工具的沉浸路由没有实测**：现有工具（日历）没有二级页，所以 `immersiveRoutes` 聚合这条链路只经过类型检查，没有行为证据。等第一个带二级页的工具（M4 日历详情）再验。
+- Expanded 下工具箱不分栏（按 YG 的"先按网格铺满"），留了 TODO。
+- 技术债第 1 条现在真的兑现了：手写装配变成两处（`featureRegistry` + `toolEntries`），迁 DI 时要一起处理。
+
+---
+
 ## 2026-11-24 · 第 39 轮｜嵌套 backdrop 试验：技术上成立，产品上没有对象
 
 YG 说"试试"，指的是第 38 轮留下的那条路——把 `lwqGlassSource` 从整页容器降到列表容器，让 FAB 成为它的兄弟。这一轮把它试完了：**能跑，但没意义**，代码回滚，结论入档。

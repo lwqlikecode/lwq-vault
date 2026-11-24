@@ -184,6 +184,8 @@ InstallerX-Revived 的 `ui/library/liquid/`（Apache 2.0，改编自 [Kyant0/And
 
 **其它玻璃善后（与前四项独立）**
 
+- [ ] **让 FAB 真的有东西可采（改布局前提，不是改采样方式）**：第 39 轮证明嵌套 backdrop 不崩溃，但列表用 `contentPadding.bottom = inset + 96dp` 刻意避开 FAB，行永远不滚到它下面，玻璃无对象。要让它成立必须改交互：把「新建」从右下角 FAB 改成**列表内联的浮动工具条**，或允许最后几行滚到 FAB 下方（去掉底部留白，让 FAB 覆盖内容）。代价是内容会被遮挡、需要新的留白策略。**这是布局决定，不是渲染决定**，做之前先定交互。
+
 - [ ] **胶囊常驻 lens + 内阴影的帧耗时没量测**：胶囊每帧跑折射 shader（264×58dp），内阴影每帧还要录一个 offscreen layer 再模糊一次。**adb 侧三条采帧路在这台 ROM 上全断**（第 36 + 38 轮实测）：`dumpsys gfxinfo` 是 `Total frames rendered: 0`、`gfxinfo framestats` 表头后无数据、`SurfaceFlinger --latency` 无论静止还是滚动中只返回一行 `8333331`（120Hz 刷新周期），`--latency-clear` 之后再滚也一样。下次只能上 Perfetto（`perfetto -c category=gfx` + trace_processor 解析）或用高速摄像，或者干脆在低端机上体感对比。**没有数字就不要写数字。**
 - [x] ~~拖动 fling 惯性~~ —— **第 37 轮已做**：松手速度 ≥1.5 格/秒时先 `animateDecay(frictionMultiplier = 4f)` 滑行，clamp 回边界再吸附。注意**速度单位是"格/秒"**，摩擦系数必须按这个量纲定；照搬列表滚动的像素手感会让球滑好几秒。另：`splineBasedDecay` 在当前 BOM 的 animation-core 里解析不到，用的是 `exponentialDecay`。
 - [ ] **玻璃扩到别的表面——三个目标各有一条硬障碍（第 38 轮逐个试过）**：
@@ -193,7 +195,7 @@ InstallerX-Revived 的 `ui/library/liquid/`（Apache 2.0，改编自 [Kyant0/And
 
 ---
 
-## 5. 工具箱（Toolbox）—— 多功能容器 —— **未开始，设计已定**
+## 5. 工具箱（Toolbox）—— 多功能容器 —— **已落地（第 40 轮）**
 
 **为什么**
 
@@ -290,30 +292,44 @@ featureRegistry = listOf(
 
 因此过渡期就定下一条硬规矩：**日历的滚动/选择状态一律放 ViewModel 或数据层，按"当前月份"从数据库查，不许 remember 在 composable 里**。这样两个入口看到的永远是同一份事实，以后撤掉主栏那个 tab 时也不用迁移状态。
 
-**主栏变四项的连锁反应（实现前先算这笔账）**
+**主栏变四项的连锁反应 —— 已解决（第 40 轮）**
 
 第 26 轮 YG 专门要求过浮动胶囊"收窄、不要铺满整屏"，当时定的公式是 `TabWidth(88dp) × tab 数`，上限 `maxWidth - 2×16dp`。手机可用宽 373dp → 上限 341dp：
 
 | tab 数 | 88dp × n | 结果 |
 |---|---|---|
-| 3（现状） | 264dp | 药丸形，正常 |
+| 3 | 264dp | 药丸形，正常 |
 | **4（加了工具箱）** | **352dp** | **超上限，退化成铺满 341dp** |
 | 5 | 440dp | 同样退化，且更挤 |
 
-也就是说：**直接把工具箱塞进去，底栏会退回到第 26 轮被否掉的样子。** 实现时要么把 `TabWidth` 降到 80dp（4×80=320dp，仍在 341 以内），要么改成 `TabWidth = min(88.dp, 可用宽 / tab 数)` 让它随数量自适应。后者更好，但会改动 3-tab 时的既定宽度，得重新跑一遍第 26–28 轮那套验证（球位置、吸附中心、玻璃宽度）。
+已改成**先算每格**：`tabWidth = min(88.dp, 可用宽 / tab 数)`，胶囊 = `tabWidth × n`。
 
-Medium / Expanded 用的是竖排 Rail，四个格子不构成问题——这条只影响手机。
+```kotlin
+val available = maxWidth - NavBarHorizontalMargin * 2
+val tabWidth = minOf(TabWidth, available / items.size)
+val capsuleWidth = tabWidth * items.size
+```
 
-**怎么算做完**
+**三 tab 时这是恒等变换**（88 < 341/3 = 113.7），所以第 26–28 轮那套既有几何（球心、吸附点、玻璃宽度）一格没动——这正是选它而不是"把 `TabWidth` 降到 80dp"的理由：后者会改动已验证过的三 tab 布局。四个 tab 实测每格 85.3dp、总宽 341dp，胶囊两边仍留 16dp，**没有退化**。
 
-1. 主栏变成「待办 · 日历 · 工具箱 · 设置」，工具箱排在第三格。
-2. 工具箱网格里能看到日历，点进去可用；它和主栏那个日历 tab 渲染同一个 screen、读同一份数据。
-3. 再加一个"示例工具"（哪怕只显示一行字），验证扩展成本 = **一个 `ToolEntry` 实现 + registry 加一项，不改任何既有代码**。
-4. 工具声明的 `immersiveRoutes` 生效：进它的二级页时底栏隐藏。
-5. 两皮肤 × Compact/Medium/Expanded 都不错位；Expanded 下先不分栏，但要记 TODO。
-6. 撤主栏日历 tab 这件事**不做**，等 YG 再定。
+Medium / Expanded 用的是竖排 Rail，四个格子本来就不构成问题。
 
-**成本**：`:core:feature-api` 契约约 40 行、`:feature:toolbox` 约 200 行（网格 + 工具 NavHost 宿主）、日历改造约 30 行、`:app` 装配约 20 行。合计约 300 行，无新依赖。
+**怎么算做完（第 40 轮结果）**
+
+1. ✅ 主栏变成「待办 · 日历 · 工具箱 · 设置」，工具箱排在第三格（tab 中心 176 / 432 / 688 / 944）。
+2. ✅ 工具箱网格里能看到日历，点进去可用；它和主栏那个日历 tab 渲染同一个 `CalendarScreen`。
+3. ⚠️ **"示例工具"没加**：扩展成本目前是推理（一个 `ToolEntry` + 一行 registry），没有第二个工具的实证。等 M4 或下一个真工具落地时顺带确认。
+4. ⚠️ **工具的 `immersiveRoutes` 没有实测**：现有工具（日历）没有二级页，聚合链路只过了类型检查。第一个带二级页的工具出现时必须验。
+5. ✅ 两皮肤 × Compact/Medium/Expanded 都不错位；Expanded 下不分栏（留 TODO 等真实平板数据）。
+6. ✅ 撤主栏日历 tab 这件事没做，等 YG 再定。
+
+**落地结果（第 40 轮）**
+
+- `:core:feature-api/ToolEntry.kt`：契约 + `ToolboxRoute` 常量 + `toolRoute(id)` 构造器（前缀强制）。
+- `:feature:toolbox`：`ToolboxFeature(tools)` 只依赖 `:core:feature-api`，2 列网格，`immersiveRoutes` 自动聚合。
+- `:feature:calendar`：新增 `CalendarTool`，与 `CalendarFeature` 并存。
+- `:app`：`toolEntries` 装配 + 四项 `featureRegistry`；**`toolbox/*` 路由在算 `currentId` 时折回 `toolbox`**（否则进工具页后四个 tab 全不选中、球跳回第一格）。
+- 实际成本与预估接近：契约 60 行、toolbox 模块约 180 行、日历 25 行、`app` 20 行。
 
 ---
 

@@ -12,7 +12,8 @@
 ├── :core:reminder        闹钟 / 通知 / RRULE（M3）
 ├── :core:calendar        CalendarContract 单向写入（M4）
 ├── :feature:tasks        待办列表 + 详情（M2，已完成）
-├── :feature:calendar     月/日视图（M2）
+├── :feature:calendar     月/日视图（M2）；同时提供 `CalendarTool`
+├── :feature:toolbox      工具箱容器（第 40 轮）：只认识 `ToolEntry`，不认识任何具体工具
 └── :feature:settings     WebDAV / 皮肤 / 提醒 / 日历开关（M5-M6）
 ```
 
@@ -40,7 +41,13 @@ class XxxFeature : FeatureEntry {
 
 `order` 控制导航栏顺序，`placement` 决定进主栏还是设置里的二级入口（`FeaturePlacement.Secondary`）。S6 会把这份手写 registry 换成 Hilt multibinding，届时第三件事也消失。
 
-> **即将引入第二层（未实现，设计见 BACKLOG 第 5 节）**：「工具箱」容器会把非核心功能收进去。到那时新增一个**小功能**不走上面这套——不进底栏、不新开 Gradle 模块，而是实现 `ToolEntry` 交给工具箱宿主呈现；只有核心功能（待办、设置这种要占主栏的）才继续用 `FeatureEntry`。看到这份文档时先想清楚是哪一类，别顺手又加一个底栏 tab。
+> **第二层已经落地（第 40 轮）**：「工具箱」把非核心功能收进去，上面的三步只适用于**核心功能**。新增一个**小工具**走另一条路——实现 `ToolEntry`（`:core:feature-api`），在 `:app` 的 `toolEntries` 加一行，**不进底栏、不新开 Gradle 模块**。
+>
+> 关键约束：`:feature:toolbox` 接收 `List<ToolEntry>` 但**从不 import 任何具体工具**。如果它 import 了 `CalendarTool`，`feature:calendar` 就得反向依赖工具箱，整个"feature 之间不互相依赖"的规则立刻破功。装配只发生在 `:app`——它是唯一被允许认识所有模块的地方。
+>
+> 路由规则：工具的页面一律挂在 `toolbox/` 下（`ToolboxRoute` + `toolRoute(id)` 构造器），因为导航图是平的，一个叫 `settings` 的工具会撞上真的设置页。`ToolboxFeature.immersiveRoutes` 把各工具声明的前缀路由聚合后上报，`:app` 的聚合逻辑一行没改。
+>
+> 两个会静默出错的点：**① 工具页的 route（`toolbox/<id>`）匹配不到任何 `LwqNavItem.id`**，若直接拿它当 `currentId`，球会跳回第一格、四个 tab 全不选中——`:app` 算 `currentId` 时必须把前缀折回 `toolbox`。**② 顶层属性按声明顺序初始化**，`featureRegistry` 引用 `toolEntries` 时后者必须写在前面。
 
 ## 3. 布局三档
 
@@ -108,7 +115,7 @@ class XxxFeature : FeatureEntry {
 
 浅色要**反着来**：模糊 `#F7F7F7` 得到 `#F7F7F7`，白色 tint 只会推向 `#FFFFFF`（正是要区别于的纯色），所以浅色用**暗色** tint（`Black 0.03`）把胶囊沉到纯白之下，sheen 收成最顶部一条细高光。⚠️ 浅色下白色 sheen 会抵消暗 tint——两者同时加会把胶囊拉回 `#FEFEFE`，比不改还接近纯白。
 
-**胶囊宽度是 `TabWidth × tab 数`，不铺满屏幕。** 三个 tab 摊在整条屏宽上时，每格周围都是空玻璃，整条读起来是一块长板而不是药丸。上限仍是 `maxWidth - 2×16dp`，超过时退化成等分可用宽度，所以加功能不会顶出屏幕。调宽窄只改 `TabWidth`（现 88dp）这一个常量，`slotWidthPx` 与球的位置会跟着走。
+**胶囊宽度是 `tabWidth × tab 数`，不铺满屏幕。** 三个以上 tab 摊在整条屏宽上时，每格周围都是空玻璃，整条读起来是一块长板而不是药丸。每格宽 `min(TabWidth, 可用宽 / tab 数)`（上限仍是 `maxWidth - 2×16dp`）：**加 tab 时收缩的是格子，不是把胶囊顶破**——旧式 `min(TabWidth × n, 可用宽)` 在四个 tab 时会直接退化成铺满（352dp > 341dp），正是第 26 轮被否掉的样子。三 tab 时新公式是恒等变换，既有几何不变。`slotWidthPx` 与球的位置都从 `capsuleWidth` 推出，所以跟着自动走。
 
 **球必须明显比胶囊亮**：两者采样的是同一份 backdrop、同一个核，tint 接近就会糊成一片（第 25 轮第一版就是这样，球几乎看不见）。最终靠三件一起：胶囊 tint 0.34（浅色）、球 tint 0.90、球带 `shadow(6.dp)`——**浅色下真正证明"凸起"的是投影而不是颜色**，因为白球压白磨砂再怎么调色都分不开。
 

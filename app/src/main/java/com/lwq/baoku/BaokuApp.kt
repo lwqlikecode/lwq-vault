@@ -54,9 +54,29 @@ import com.lwq.baoku.core.designsystem.theme.LocalLwqTokens
 import com.lwq.baoku.core.designsystem.theme.LwqMotion
 import com.lwq.baoku.core.featureapi.FeatureEntry
 import com.lwq.baoku.core.featureapi.FeaturePlacement
+import com.lwq.baoku.core.featureapi.ToolEntry
+import com.lwq.baoku.core.featureapi.ToolboxRoute
 import com.lwq.baoku.feature.calendar.CalendarFeature
+import com.lwq.baoku.feature.calendar.CalendarTool
 import com.lwq.baoku.feature.settings.SettingsFeature
 import com.lwq.baoku.feature.tasks.TasksFeature
+import com.lwq.baoku.feature.toolbox.ToolboxFeature
+
+/**
+ * Tools assembled into the toolbox.
+ *
+ * `:app` is the only place allowed to know every module, so it is also the only place that can
+ * pair a container with its contents. `ToolboxFeature` receives the list and never imports a
+ * tool, which keeps `feature:calendar` depending on `core:*` alone.
+ *
+ * Adding a tool is: implement `ToolEntry` + add one line here.
+ *
+ * Declared **before** `featureRegistry` on purpose: top-level properties initialise in
+ * declaration order, so reading it from the registry above would hand `ToolboxFeature` a null.
+ */
+private val toolEntries: List<ToolEntry> = listOf(
+    CalendarTool(),
+)
 
 /**
  * Every feature registers here, once. Adding a feature module means adding one
@@ -65,7 +85,10 @@ import com.lwq.baoku.feature.tasks.TasksFeature
  */
 private val featureRegistry: List<FeatureEntry> = listOf(
     TasksFeature(),
+    // Kept during the transition: the calendar is reachable both as its own tab and from
+    // inside the toolbox. Whether the tab survives is undecided.
     CalendarFeature(),
+    ToolboxFeature(toolEntries),
     SettingsFeature(),
 ).sortedBy { it.order }
 
@@ -86,7 +109,12 @@ fun BaokuApp() {
     // because popUpTo(start) makes Navigation report them as pops.
     val firstTabId = featureRegistry.first().id
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentId = backStackEntry?.destination?.route ?: featureRegistry.first().id
+    val rawRoute = backStackEntry?.destination?.route ?: firstTabId
+    // A tool page (`toolbox/<id>`) belongs to the toolbox tab. Folding it here rather than
+    // teaching every consumer about prefixes keeps one rule in one place: without the fold the
+    // route matches no nav item, so the bead falls back to the first slot and **no tab at all**
+    // looks selected.
+    val currentId = if (rawRoute.startsWith("$ToolboxRoute/")) ToolboxRoute else rawRoute
     val navItems = featureRegistry
         .filter { it.placement == FeaturePlacement.Primary }
         .map { LwqNavItem(it.id, it.title, it.icon) }
