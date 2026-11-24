@@ -5,6 +5,47 @@
 
 ---
 
+## 2026-11-24 · 第 36 轮｜玻璃补上 InnerShadow 与 Vibrancy，色散实测后关掉
+
+YG 说"继续玻璃"。第 35 轮把折射的几何修对了，但上游那套 `liquid/` 还差两件没搬：内阴影（厚度）与饱和度（vibrancy）。本轮补齐，顺带把拖了两轮的"色散值不值得 7 次采样"用实测答掉。
+
+**做了什么**
+
+1. **移植 `InnerShadow`** → `glass/LwqInnerShadow.kt`（新，~180 行）：`LwqInnerShadow` 纯数据类 + `Modifier.lwqInnerShadow(shape) { shadow }`。实现照上游——录一个 offscreen `GraphicsLayer`、按 shape 填 `color`、再用 `BlendMode.Clear` 把偏移过的同一 shape 挖掉，剩下的月牙模糊后 clip 回 shape。**给玻璃提供"厚度"**：模糊说透了什么，折射说边缘怎么弯，内阴影才说这层玻璃有多厚。
+2. **offset 方向定成负 y**（暗带落底缘）。第一版照上游默认写的 `(0, +5dp)`（暗带在顶缘），实测毫无作用：顶缘内侧只从 `#64` 掉到 `#58`，5% 的台阶，肉眼为零。原因是**胶囊的 sheen 本来就在顶部提亮**，两个都在顶部等于互相抵消。改成 `-6dp` 后暗带落到下缘，与 sheen 一上一下，立体感立刻出来。
+3. **接上 Vibrance**（`colorControls(brightness=0, contrast=1, saturation=1.5)`），放在 `blur → lens` 之间，作为 `lwqGlassSurface` 的新参数 `saturation`（`1f` 关闭该 pass）。理由不是"更好看"：模糊本身就是低通，会把每个颜色拉向邻域均值，透过玻璃看到的东西自然发灰——把饱和度提回去才像"透过染色玻璃"而不是"透过雾"。
+4. **色散（7 采样）实测后关闭**。同手势、同位置、0.5 vs 0 两组图逐像素比：**平均差 0.07/255，最大 8.7，9900 个采样点里只有 3 个超过阈值 6**。7 次纹理采样换来看不见的差异，关掉后球改走单采样 shader。原因是结构性的而不是调参不到位：色散强度正比于 `x*y`，峰值在四角，而四角恰好是折射位移最大的地方——split 落在已经糊掉的像素上；白底上 7 个 tap 读回来是同一个白。
+5. **量测帧耗时（失败，如实记录）**：`dumpsys gfxinfo` 在这台 HyperOS + Compose 上拿不到数据——`Total frames rendered: 0`、`framestats` 表头之后没有任何一行。试了滚动设置页与拖动球两种负载都一样。**没有数字就是没有数字**，不编。
+
+**产物**
+
+- `core/designsystem/.../glass/LwqInnerShadow.kt`（新）
+- `core/designsystem/.../glass/LwqGlass.kt`：新参数 `saturation = 1.5f` + `colorControls` 接入 + KDoc
+- `core/designsystem/.../navigation/LwqFloatingNavBar.kt`：`capsuleInnerShadow()` / `ballInnerShadow()`，胶囊与球的链路各挂一个；`ballLens` 的色散归零并写进实测数据
+
+**怎么验的**（真机 9f0b9bce）
+
+1. 深浅两色各截图，并**取像素**而不是靠眼睛：深色胶囊内一条竖线从顶到底，`#1C1C1C`（页面）→ `#B6B6B6`（1dp rim）→ `#6C`→`#65`→`#5C`（内阴影起点）→ 底部继续压暗；球竖线 `#C1 → #95 → #82 → #71 → #6A → #5B → #52`，44% 的跨度，读得出球是个立体。
+2. 色散 A/B：固定手势（DOWN 296,925 → MOVE 315/335/355/370 → 等 300ms → MOVE 372 → 截图 → UP），两次间隔只改 `chromaticAberration`，逐像素统计差异。
+3. 最终浅色拖动帧确认折射仍在（球顶被拽出一排内容条带）且更透（tint 0.30）。
+4. 验完复原：`wm size reset`、深色、`animator_duration_scale=1`、无 FATAL、无 shader 报错。
+
+**踩到的新坑（两个都发生在工具链上，值得单独立规矩）**
+
+1. **绝不能用 `Set-Content -Encoding UTF8` 改源文件**。PowerShell 5.1 这次不是加 BOM 那么简单：它把整个已存在的 UTF-8 文件按 ANSI 解码再写回，em dash `—` 变成 `鈥?`（8 处）、乘号 `×` 变成 `脳`，还吃掉了一个换行把两行并成一行。改用 `[System.IO.File]::ReadAllText($p, [Text.Encoding]::UTF8)` + `WriteAllText(..., UTF8Encoding($false))`。
+2. **`[System.IO.File]` 用的是进程当前目录，不是 PowerShell 的 `cd`**。`cd D:\codex\lwq-vault` 之后用相对路径调 `[System.IO.File]::ReadAllBytes`，它去找的是 `D:\codex\...` 并报 `Could not find a part of the path`。凡是 .NET API 一律传绝对路径。
+3. **`input motionevent` 之后等 800ms 就抓不到"拖动中"了**：手势被判结束、`lensProgress` 已经动画回 0，截出来是干净的静止帧（两张 A/B 一模一样，像素差 0.00，一度以为色散无效）。正确做法是 300ms 内截图，并在截图前补一个 MOVE 保持事件流活跃。
+4. **内阴影的 offset 必须与 sheen 反向**，否则互相抵消——这条不只是审美，是上面那个 5% 台阶量出来的。
+
+**遗留**（BACKLOG 第 4 节同步）
+
+- 帧耗时改用 Perfetto 量（`gfxinfo` 这条路在这台设备上不通）。
+- 色散的能力保留在 `LwqLensSpec` 与 shader 里，但默认关闭；将来有彩色背景时可重新评估。
+- 速度拉伸、拖动 fling 惯性、重力感应边缘高光仍未做。
+- 玻璃还没扩到 `Attached` 底栏 / `LwqDialogSheet` / 卡片。
+
+---
+
 ## 2026-11-24 · 第 35 轮｜按上游源码重做折射：修掉三处实质错误、胶囊挂上 lens
 
 YG 指定「参考 wxxsfxyzm/InstallerX-Revived 的液态玻璃实现来做」，所以本轮先把上游源码取回来逐条对照，而不是继续调自己的参数。

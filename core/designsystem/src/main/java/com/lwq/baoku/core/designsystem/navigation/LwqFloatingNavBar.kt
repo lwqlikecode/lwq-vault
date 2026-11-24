@@ -44,13 +44,16 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lwq.baoku.core.designsystem.LwqSkin
 import com.lwq.baoku.core.designsystem.glass.LwqGlassController
+import com.lwq.baoku.core.designsystem.glass.LwqInnerShadow
 import com.lwq.baoku.core.designsystem.glass.LwqLensSpec
 import com.lwq.baoku.core.designsystem.glass.lwqGlassSurface
+import com.lwq.baoku.core.designsystem.glass.lwqInnerShadow
 import com.lwq.baoku.core.designsystem.theme.LocalLwqTokens
 import com.lwq.baoku.core.designsystem.theme.LwqMotion
 import com.lwq.baoku.core.designsystem.theme.LwqTokens
@@ -254,6 +257,9 @@ internal fun MiuixFloatingNavBar(
                         if (glass != null) {
                             Modifier
                                 .background(capsuleSheen(tokens), pill)
+                                // Thickness: blur says what is behind, the inner rim says how
+                                // much glass sits between you and it.
+                                .lwqInnerShadow(pill) { capsuleInnerShadow(tokens) }
                                 .border(1.dp, capsuleRim(tokens), pill)
                         } else {
                             Modifier
@@ -297,6 +303,15 @@ internal fun MiuixFloatingNavBar(
                     )
                     // Painted over the blur+tint, so the bead reads as lit from above.
                     .background(ballSheen(tokens, lensProgress.value), CircleShape)
+                    .then(
+                        if (glass != null) {
+                            Modifier.lwqInnerShadow(CircleShape) {
+                                ballInnerShadow(tokens, lensProgress.value)
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
                     // The library's own edge highlight is tuned for card-sized surfaces and
                     // all but vanishes on a 68dp disc; this is what actually separates the bead
                     // from the capsule behind it.
@@ -379,9 +394,19 @@ private fun ballLens(progress: Float): LwqLensSpec? {
         refractionHeight = 12.dp * progress,
         refractionAmount = 14.dp * progress,
         depthEffect = true,
-        // Dispersion is seven texture fetches per pixel, so only the bead ever enables it —
-        // its area is one tab wide, and only while a drag is in progress.
-        chromaticAberration = 0.5f * progress,
+        // Dispersion (7 taps) was measured on this device and turned off.
+        //
+        // Same gesture, same bead position, 0.5 vs 0: mean pixel difference 0.07/255, maximum
+        // 8.7, and only 3 of 9900 sampled pixels moved by more than 6. Seven texture fetches
+        // per pixel bought nothing the eye can find. The reason is structural, not a tuning
+        // miss: dispersion scales with `x*y` inside the surface, so it peaks in the corners —
+        // which is exactly where refraction has already displaced the sample farthest, so the
+        // split lands on already-smeared pixels, and on a white page all seven taps read back
+        // the same white.
+        //
+        // The capability stays in `LwqLensSpec` (and the dispersed shader with it) for the day
+        // a coloured backdrop makes it pay; the bead runs the single-tap shader.
+        chromaticAberration = 0f,
     )
 }
 
@@ -497,6 +522,48 @@ private fun ballSheen(tokens: LwqTokens, lensProgress: Float = 0f): Brush {
         },
     )
 }
+
+/**
+ * Thickness cue for the capsule: a soft dark band just inside the rim.
+ *
+ * The offset is **negative** in y, which puts the surviving crescent along the *bottom*
+ * edge. That direction is the whole point: [capsuleSheen] already lights the top edge, and
+ * an inner shadow that also lands on top cancels it out. Measured on the first attempt
+ * (offset +5dp): the band inside the top rim fell from #64 to #58 — a 5% step, invisible.
+ * Light on top and thickness at the bottom is also how a real pane reads.
+ *
+ * Kept much weaker in light mode: there the capsule is a barely-sunk white plate, and a
+ * strong dark rim turns it into a grey tube. In dark mode the surface is already low
+ * contrast, so the same treatment is what stops it reading as a flat sticker.
+ */
+private fun capsuleInnerShadow(tokens: LwqTokens): LwqInnerShadow = LwqInnerShadow(
+    radius = 12.dp,
+    offset = DpOffset(0.dp, -6.dp),
+    color = if (tokens.colors.isLight) {
+        Color.Black.copy(alpha = 0.14f)
+    } else {
+        Color.Black.copy(alpha = 0.50f)
+    },
+)
+
+/**
+ * Thickness cue for the bead, faded out as the lens takes over.
+ *
+ * Same bottom-edge direction as the capsule, for the same reason: the bead's sheen is on
+ * top. The two cues also fight over meaning — a dark bottom rim says "thick", refraction
+ * says "being squeezed thin" — so the rim fades to 40% during a drag and leaves the
+ * refraction as the thing the eye reads.
+ */
+private fun ballInnerShadow(tokens: LwqTokens, lensProgress: Float): LwqInnerShadow = LwqInnerShadow(
+    radius = 9.dp,
+    offset = DpOffset(0.dp, -5.dp),
+    color = if (tokens.colors.isLight) {
+        Color.Black.copy(alpha = 0.20f)
+    } else {
+        Color.Black.copy(alpha = 0.55f)
+    },
+    alpha = (1f - 0.6f * lensProgress).coerceIn(0.2f, 1f),
+)
 
 /** Hairline rim: the only cue that the bead has an edge at all on a dark capsule. */
 private fun ballEdge(tokens: LwqTokens): Color =

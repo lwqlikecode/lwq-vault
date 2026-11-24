@@ -16,6 +16,7 @@ import com.lwq.baoku.core.designsystem.theme.LocalLwqTokens
 import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.blur
+import top.yukonga.miuix.kmp.blur.colorControls
 import top.yukonga.miuix.kmp.blur.drawBackdrop
 import top.yukonga.miuix.kmp.blur.highlight.Highlight
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -139,6 +140,10 @@ fun Modifier.lwqGlassSource(controller: LwqGlassController?): Modifier =
  *   what has to change between them is the band width, not the plumbing — a band that is
  *   large relative to the short side leaves no flat glass in the middle and the surface
  *   reads as a wave.
+ * @param saturation colour boost applied to the blurred backdrop; `1f` disables the pass.
+ *   Blur averages neighbouring pixels, which drains saturation, and glass that drains the
+ *   colour out of what it shows reads as fog. Only raise it — the app's pages are close to
+ *   monochrome, so there is little for a stronger setting to over-saturate.
  */
 fun Modifier.lwqGlassSurface(
     controller: LwqGlassController?,
@@ -147,6 +152,7 @@ fun Modifier.lwqGlassSurface(
     blurRadius: Dp = LwqGlassDefaults.BlurRadius,
     highlightEdge: Boolean = true,
     lens: LwqLensSpec? = null,
+    saturation: Float = 1.5f,
 ): Modifier {
     if (controller == null) return this
 
@@ -164,6 +170,16 @@ fun Modifier.lwqGlassSurface(
             effects = {
                 // `effects` runs inside a Density, so dp converts here without a lookup.
                 blur(blurRadius.toPx())
+                // Vibrancy (InstallerX-Revived's `liquid/Vibrancy.kt`). A blurred backdrop is
+                // also a *washed out* one — averaging neighbouring pixels pulls every colour
+                // towards the local mean. Pushing saturation back up is what makes the content
+                // behind the glass look like something seen through dye rather than through
+                // fog. Contrast and brightness stay neutral: on this app's near-monochrome
+                // pages they only moved the surfaces away from the tokens they are supposed
+                // to sit on.
+                if (saturation != 1f) {
+                    colorControls(brightness = 0f, contrast = 1f, saturation = saturation)
+                }
                 // Refraction is applied to the already-blurred backdrop: displacing first
                 // and blurring afterwards would soften the very edge curvature the lens is
                 // there to draw.

@@ -117,3 +117,6 @@ Gradle 发行包来自腾讯镜像（官方源实测 25KB/s，镜像 3.2MB/s）�
 - 手势/动画验证仍按第 28 轮的约定：`input motionevent DOWN/MOVE/UP` 分步 + 按住期间截图，`animator_duration_scale 10` 放慢后必须恢复 `1`。长按拖动需要 `DOWN` 之后停 700–800ms 再发 `MOVE`，否则触发不到长按。
 - **`wm size` 压矮屏幕时点不开下拉选择器**：`LwqSelectRow` 的弹层卡片定位在行下方，屏幕只剩 1000px 时会整个落在可视区外，表现为"点了没反应"。要改设置项就先把 `wm size reset`。另外 `wm size` 变化会把应用踢回桌面（`topResumedActivity` 变成 launcher），截图前记得重新 `am start`。
 - **`api.github.com` 在本机直连可用**（715ms），`raw.githubusercontent.com` 也可用；`ghfast.top` / `jsdelivr` 备用。取上游参考实现时先查 `/repos/<owner>/<repo>` 拿 `default_branch`，再拉 `git/trees/<branch>?recursive=1` 定位真实路径——仓库根目录可能根本没有 `README.md`，凭它判断会误以为仓库不存在。
+- **绝对不要用 `Set-Content -Encoding UTF8` 改源码文件。** PowerShell 5.1 这次不是加 BOM 那么简单：它把已存在的 UTF-8 文件按 ANSI 解码再写回，em dash `—` 变成 `鈥?`（一次损坏 8 处）、乘号 `×` 变成 `脳`，还吃掉换行把两行并成一行。正确做法是 `[System.IO.File]::ReadAllText($p, [Text.Encoding]::UTF8)` + `WriteAllText($p, $t, (New-Object Text.UTF8Encoding($false)))`；改完仍要复查 BOM 与行尾（`CRLF` 应为 0，仓库统一 LF）。
+- **`[System.IO.File]` 用进程当前目录，不是 PowerShell 的 `cd`。** `cd D:\codex\lwq-vault` 之后用相对路径调 .NET API，它去找 `D:\codex\...` 并报 `Could not find a part of the path`。凡是 .NET API 一律传绝对路径。
+- **抓"拖动中"的截图要在 300ms 内**：`input motionevent` 最后一个 `MOVE` 之后等 800ms，手势会被判结束、折射进度已动画回 0，截出来是干净静止帧（两组 A/B 会一模一样，像素差 0.00）。截图前补一个 `MOVE` 保持事件流活跃。

@@ -172,7 +172,28 @@ class XxxFeature : FeatureEntry {
 
 胶囊用常驻的 `CapsuleLens`（band 12dp / amount 10dp / 无色散 / `depthEffect=false`）。参考实现的底座是 24dp，但我们的胶囊只有 58dp 高，上下各一条 24dp 的带会把中间压成 10dp 平地——那就是"波浪"。`depthEffect` 关掉同理：径向分量在 4.5:1 的宽表面上会把中部顶起来。
 
+**色散（7 采样）实测后关闭。** 同手势、同位置，`chromaticAberration` 0.5 与 0 两组图逐像素比：平均差 0.07/255、最大 8.7、9900 个采样点里只有 3 个超过阈值 6。原因是结构性的——强度正比于 `x*y`，峰值在四角，而四角正是折射位移最大的地方（split 落在已经糊掉的像素上），白底上 7 个 tap 读回同一个白。能力保留在 `LwqLensSpec` 与 shader 里，默认值为 0，球走单采样版本。
+
 Material 3 皮肤下 controller 恒为 null（`rememberLwqGlassController` 里判 skin），所以 M3 分支的渲染与加这个特性之前逐像素一致；设置页的开关也据此置灰。
+
+### 厚度与鲜度（`LwqInnerShadow` + `saturation`）
+
+模糊说透了什么，折射说边缘怎么弯，**只有内阴影说这层玻璃有多厚**。
+
+`glass/LwqInnerShadow.kt`：录一个 `CompositingStrategy.Offscreen` 的 `GraphicsLayer`，按 shape 填 `color`，再用 `BlendMode.Clear` 把**偏移过**的同一 shape 挖掉，剩下的月牙模糊后 `clipPath` 回 shape 画出来。月牙宽度等于 offset，所以 offset 必须小于 radius，否则什么都不剩。
+
+**offset 必须与 sheen 反向。** 第一版照上游默认写 `(0, +5dp)`（暗带落顶缘），实测顶缘内侧只从 `#64` 掉到 `#58`——5% 的台阶，肉眼为零；原因是胶囊的 sheen 本来就在顶部提亮，两个都在顶部等于互相抵消。改成 `-6dp` 让暗带落底缘、与 sheen 一上一下，立体感才出来（球竖线实测 `#C1 → #52`，44% 跨度）。
+
+| 表面 | radius | offset | 浅色 | 深色 |
+|---|---|---|---|---|
+| 胶囊 | 12dp | `(0, -6dp)` | 黑 0.14 | 黑 0.50 |
+| 球 | 9dp | `(0, -5dp)` | 黑 0.20 | 黑 0.55 |
+
+球的 alpha 随折射进度降到 40%：内阴影说"厚"、折射说"被挤薄"，两个语义打架，让位给折射。
+
+**Vibrancy**（`lwqGlassSurface(saturation = 1.5f)`，`1f` 关闭）走库的 `colorControls(brightness, contrast, saturation)`，位置在 `blur` 之后、`lens` 之前。理由不是审美：模糊是低通，天然把颜色拉向邻域均值，不提回来就像透过雾而不是透过玻璃。contrast 与 brightness 保持中性——在本应用这种近单色的页面上，抬它们只会把表面推离它本该落座的 token 颜色。
+
+`Modifier.lwqInnerShadow` **必须在 `lwqGlassSurface` 之后**：修饰符链里靠前的先画（在下面），内阴影要被画在玻璃之上才看得见。
 
 ## 3.2 沉浸路由（隐藏底栏的二级页面）
 
@@ -343,7 +364,7 @@ LwqNavigationBar · LwqNavigationRail
 ## 5. 当前已知缺陷
 
 1. ~~状态栏图标颜色与浅色背景冲突~~ —— S4 已修：`ApplySystemBarAppearance` 用 `tokens.colors.isLight` 设置 `isAppearanceLightStatusBars/NavigationBars`。
-2. 液态玻璃只接了悬浮底栏。`Attached` 底栏 / Dialog 浮层 / 卡片都没接；API 26–32 的降级只有代码兜底、无对应设备可验；模糊开启时每帧录制整个内容层，滚动流畅度未量化。折射**已挂到球与胶囊**（第 34 轮实现，第 35 轮按上游源码修正几何，见 3.1「折射透镜」），剩余：色散在低对比背景上不可见（是否值得那 7 次采样未定）、拖动没有按速度的横向拉伸、重力感应高光未接、上游的 `InnerShadow`（内阴影）与 `Vibrancy`（饱和度）未移植。拖动同样没有 fling 惯性。
+2. 液态玻璃只接了悬浮底栏。`Attached` 底栏 / Dialog 浮层 / 卡片都没接；API 26–32 的降级只有代码兜底、无对应设备可验；模糊开启时每帧录制整个内容层，滚动流畅度未量化（第 36 轮试过 `dumpsys gfxinfo`，此设备取不到帧数据：`Total frames rendered: 0`、`framestats` 空表）。折射**已挂到球与胶囊**，内阴影与 Vibrancy 也已接（第 34–36 轮，见 3.1「折射透镜」与「厚度与鲜度」），色散实测后默认关闭。剩余：拖动没有按速度的横向拉伸、重力感应高光未接、拖动没有 fling 惯性。
 3. ~~`LwqButton` 建而未用~~ —— 第 29 轮起用于编辑浮层的保存按钮与详情页操作。
 4. `featureRegistry` 仍然手写，未接 DI。
 5. `LwqSettingsStore` 是进程级单例 + SharedPreferences，没有 ViewModel 隔离，也尚未与其他设置项统一。`LwqDatabase.get()` 与 `taskRepository(context)` 同样是无 DI 的单例，S6 一起换掉。
