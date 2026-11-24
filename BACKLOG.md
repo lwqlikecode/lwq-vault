@@ -157,12 +157,30 @@ InstallerX-Revived 的 `ui/library/liquid/`（Apache 2.0，改编自 [Kyant0/And
 - **两个参数必须随进度让位，否则折射白做**：球的 tint（浅色 0.90 / 深色 0.30）和 sheen 都画在折射结果**之上**。实测浅色下 0.90 的白底把折射完全盖住，改成 `0.90 → 0.50`、sheen `×0.4` 之后才看得见。物理上也说得通：被挤压的液体本来就该更通透。
 - 验证方法：`wm size 1120x1000` 把页面压矮，让列表行正好落在球下面（`1120x1100` 也行），然后 `motionevent` 按住不动截图（A 组）与拖动中截图（B 组）对比——静止是干净白圆，拖动时左边缘有内容被拉出的弧线。**在满屏 2436px 的空白页面上什么都看不见**，因为球下面是空的，位移无内容可搬。
 
+**第 35 轮修正：上面那段"实际参数"与部分结论已被推翻，以这里为准**
+
+拿到上游源码（`wxxsfxyzm/InstallerX-Revived` 的 `ui/library/liquid/`）逐条对照后查出三处实质错误，第 34 轮的"能看见弧线"是在错误的几何上凑出来的：
+
+| 项 | 第 34 轮 | 正确做法 |
+|---|---|---|
+| `size` uniform | 直接用 `scope.size` | **必须除以 `downscaleFactor`**；漏了 SDF 半宽高翻倍，带落到可见边缘外 |
+| shape 中心 | `centered = coord - size/2` | **`(coord - padding) - size/2`**；padding 会让 shader 坐标空间每边多一圈 |
+| 位移方向 | `amount` 传正值（向外采样） | **传负值**（向内采样）才是"边缘放大"；正号是挤压/拖影 |
+| 四角半径 | spec 里手传 `cornerRadius` | **从 `BackdropEffectScope.shape` 读**（`CornerBasedShape`），否则形状一改就脱节 |
+| 球参数 | band 16dp / amount 22dp | band 12dp / amount 14dp（上游按 56dp 球 10/14 的比例） |
+| tint 让位 | 0.90 → 0.50 | 0.90 → **0.30**（0.50 时仍读作"白盘子上有一块污"） |
+| blur | 固定 12dp | **随进度降到 3dp**：背景被糊平后，位移搬的是一片灰，等于白做 |
+
+结论：**参数不是越大越明显**。位移一旦超过半径，采样点整个越出表面，球内被刷成旁边的空白，比不开还平（实测 30/40 就是这种结局）。
+
 **剩余**
 
-- [ ] 胶囊本身还没挂 lens（参考实现底座用 24dp）。宽扁表面上的贴边弯折会是液态玻璃最显眼的一处，但要先确认大表面上的观感不会变成"波浪"。
+- [x] ~~胶囊本身还没挂 lens~~ —— **第 35 轮已挂**：常驻 `CapsuleLens`（band 12dp / amount 10dp / `depthEffect=false` / 无色散）。参考实现的 24dp 不能用在这里：胶囊只有 58dp 高，上下各一条 24dp 的带会把中间压成 10dp 平地，正是要避免的"波浪"。深色裁剪放大能看到右端圆角处的内容柔化，但低对比背景下肉眼几乎不可见——**胶囊这一项还缺一次"真实内容压住底栏"场景的复核**。
 - [ ] 色散在深色低对比背景上基本不可见，只在浅色 + 有内容时才有彩虹。是否值得那 7 次采样，要等真机上多场景看过再定。
 - [ ] 速度拉伸（`scaleX /= 1 - v*0.75`）目前只有位移拉伸（`stretch`），没有按速度做横向拉长/纵向压扁。
 - [ ] 重力感应边缘高光：0.9.4 自带 `sensor/DeviceTilt` + `highlight/GlassStroke*`，还没接。
+- [ ] **InnerShadow（内阴影）没移植**：上游 `liquid/InnerShadow.kt`（154 行，`Modifier.innerShadow` + `CompositingStrategy.Offscreen` 合成 + `BlendMode.Clear` 挖内圈）负责给玻璃表面做"厚度"。这是纯 Compose API，不依赖 `miuix-blur`，可以直接搬。接在胶囊与球的内侧。
+- [ ] **Vibrancy（饱和度）没接**：上游 `liquid/Vibrancy.kt` 只有一行 `colorControls(contrast = 1f, saturation = 1.5f)`，库的 0.9.4 有 `colorControls()`。加在 `blur` 之后、`lens` 之前，让透过来的内容更鲜。风险是会改变整体观感，要与现有 tint 一起调。
 
 **其它玻璃善后（与前四项独立）**
 

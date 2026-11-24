@@ -142,18 +142,35 @@ class XxxFeature : FeatureEntry {
 
 | 部件 | 作用 |
 |---|---|
-| `LwqLensSpec` | 公开的纯数据参数（带高、位移、圆角、depthEffect、色散）。不含任何库类型，`miuix-blur` 仍是本模块的 `implementation` |
+| `LwqLensSpec` | 公开的纯数据参数（带高、位移、`depthEffect`、色散）。**不含圆角**——半径从 `shape` 读，见下。不含任何库类型，`miuix-blur` 仍是本模块的 `implementation` |
 | `BackdropEffectScope.lwqLens()` | internal；把 spec 换算成 uniform 并选择"无色散 / 7 采样色散"两段 shader 之一 |
 | `Modifier.lwqGlassSurface(..., lens =)` | 新增可空参数，null 时整条链与加这个特性之前逐字节一致 |
 
-算法：圆角矩形 SDF → 只有距边小于 `refractionHeight` 的带参与 → 带内沿 SDF 梯度（边缘法线）位移，剖面取 `1 - sqrt(1 - t²)` → `depthEffect` 再混一个径向分量让表面读起来是凸的 → 色散版额外做 7 通道采样，强度正比于 `x*y`，所以彩虹只聚在四角。
+**坐标空间是三件套，缺一个就错位**（第 35 轮从库源码 `BackdropEffectScope.kt` 取证）：
 
-四个实测约束：
+| 量 | 语义 |
+|---|---|
+| `scope.size` | 表面的**逻辑尺寸，不含 padding** |
+| `scope.padding` | 向外扩出的采样余量（px），只增不减；缩小会采到图层外的透明像素形成暗晕 |
+| shader 的 `coord` | **降采样后、且含 padding** 的像素坐标 |
+
+于是：`size` 要除以 `downscaleFactor`，中心要写成 `(coord - padding/downscaleFactor) - size/2`。第 34 轮漏掉前一个（SDF 半宽高翻倍、带落到边缘外）和后一个（中心偏移 padding 像素），两者叠加的结果是"只有把参数放大到 30/60 才勉强看见一点"。
+
+**圆角半径取自 `shape`**（`CornerBasedShape.topStart/topEnd/bottomStart/bottomEnd.toPx`，按 `layoutDirection` 分左右，上限取 `minDimension/2`）。手传一份半径等于允许它和实际裁剪形状漂移，而漂移的表现是"折射带没贴着边"。同一条代码因此同时适配球（四角 = 半尺寸）与胶囊（四角 = 半高 = pill 半径）。
+
+**位移取负号**。SDF 梯度指向外，`refractedCoord = coord + d * grad`：`d` 为正时采样点向外，边缘是把内容往外挤（拖影）；为负时向内，边缘显示更靠内的内容，读作**放大**。两种都"有弧线"，只有后者像透镜。
+
+算法：圆角矩形 SDF → 只有距边小于 `refractionHeight` 的带参与 → 带内沿 SDF 梯度（边缘法线）位移，剖面取 `1 - sqrt(1 - t²)` → `depthEffect` 再混一个径向分量让表面读起来是凸的 → 色散版额外做 7 通道采样，强度正比于 `x*y`，所以彩虹只聚在四角。梯度用**解析式**而非中心差分：降采样之后半个像素的差分会让圆角处的方向与直边不一致，而那正是眼睛最先看到的地方；两处归一化都加了 0 除保护（上游直接除长度，中心点会给 NaN，表现为闪烁黑楔）。
+
+五个实测约束：
 
 1. **`padding` 必须 ≥ `refractionAmount`**，否则位移后的采样越出录制图层，边缘出现一圈透明/发黑的光晕。
-2. **所有长度 uniform 要除以 `downscaleFactor`**：shader 跑在降采样纹理上，按屏幕像素给尺寸会让折射半径凭空翻倍。
-3. **tint 和 sheen 画在折射之上**，不透明度不随进度让位就等于白做。浅色下球的 0.90 白把折射盖得一点不剩，实测降到 0.50 才可见；sheen 同步降到 40%。
-4. **折射只有在球背后有内容时才看得见**。深色空白页面上，位移搬的是黑色，肉眼无差别——这与第 27 轮"玻璃在纯黑页面上不可见"是同一个物理事实，不是实现缺陷。验证必须让内容穿过（`wm size` 压矮屏幕），且用"静止 vs 拖动"两帧对比。
+2. **所有长度 uniform 要除以 `downscaleFactor`**（含 `size` 本身）：shader 跑在降采样纹理上，按屏幕像素给尺寸会让折射半径凭空翻倍。
+3. **tint 和 sheen 画在折射之上**，不透明度不随进度让位就等于白做。浅色下球的 0.90 白把折射盖得一点不剩，实测降到 0.30 才成为"透镜"而不是"白盘子上的污渍"；sheen 同步降到 40%。
+4. **模糊也要让位**。这条是第 35 轮才发现的，也是最容易被忽略的：位移搬的是像素，背景先被 12dp 糊成一片灰，搬过来还是灰。球现在 `blurRadius = 12dp × (1 - 0.75×进度)`——挤压时更清、更透，物理上也对。
+5. **折射只有在背后有内容时才看得见**。深色空白页面上，位移搬的是黑色，肉眼无差别——这与第 27 轮"玻璃在纯黑页面上不可见"是同一个物理事实，不是实现缺陷。验证必须让内容穿过（`wm size` 压矮屏幕），且用"静止 vs 拖动"两帧对比。**参数不是越大越明显**：位移一旦超过半径，采样点整个越出表面，球内被刷成旁边的空白，比不开还平。
+
+胶囊用常驻的 `CapsuleLens`（band 12dp / amount 10dp / 无色散 / `depthEffect=false`）。参考实现的底座是 24dp，但我们的胶囊只有 58dp 高，上下各一条 24dp 的带会把中间压成 10dp 平地——那就是"波浪"。`depthEffect` 关掉同理：径向分量在 4.5:1 的宽表面上会把中部顶起来。
 
 Material 3 皮肤下 controller 恒为 null（`rememberLwqGlassController` 里判 skin），所以 M3 分支的渲染与加这个特性之前逐像素一致；设置页的开关也据此置灰。
 
@@ -326,7 +343,7 @@ LwqNavigationBar · LwqNavigationRail
 ## 5. 当前已知缺陷
 
 1. ~~状态栏图标颜色与浅色背景冲突~~ —— S4 已修：`ApplySystemBarAppearance` 用 `tokens.colors.isLight` 设置 `isAppearanceLightStatusBars/NavigationBars`。
-2. 液态玻璃只接了悬浮底栏。`Attached` 底栏 / Dialog 浮层 / 卡片都没接；API 26–32 的降级只有代码兜底、无对应设备可验；模糊开启时每帧录制整个内容层，滚动流畅度未量化。球内折射**已实现**（第 34 轮，见 3.1「折射透镜」），剩余：胶囊本身没挂 lens、色散在低对比背景上不可见、拖动没有按速度的横向拉伸、重力感应高光未接。拖动同样没有 fling 惯性。
+2. 液态玻璃只接了悬浮底栏。`Attached` 底栏 / Dialog 浮层 / 卡片都没接；API 26–32 的降级只有代码兜底、无对应设备可验；模糊开启时每帧录制整个内容层，滚动流畅度未量化。折射**已挂到球与胶囊**（第 34 轮实现，第 35 轮按上游源码修正几何，见 3.1「折射透镜」），剩余：色散在低对比背景上不可见（是否值得那 7 次采样未定）、拖动没有按速度的横向拉伸、重力感应高光未接、上游的 `InnerShadow`（内阴影）与 `Vibrancy`（饱和度）未移植。拖动同样没有 fling 惯性。
 3. ~~`LwqButton` 建而未用~~ —— 第 29 轮起用于编辑浮层的保存按钮与详情页操作。
 4. `featureRegistry` 仍然手写，未接 DI。
 5. `LwqSettingsStore` 是进程级单例 + SharedPreferences，没有 ViewModel 隔离，也尚未与其他设置项统一。`LwqDatabase.get()` 与 `taskRepository(context)` 同样是无 DI 的单例，S6 一起换掉。

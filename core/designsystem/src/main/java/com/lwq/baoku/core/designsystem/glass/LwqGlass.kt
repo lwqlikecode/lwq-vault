@@ -135,9 +135,10 @@ fun Modifier.lwqGlassSource(controller: LwqGlassController?): Modifier =
  * @param highlightEdge draw the specular rim. Off for surfaces that already carry their
  *   own outline, so the two do not double up.
  * @param lens optional refraction lens (see [LwqLensSpec]). Null leaves the surface as
- *   plain blur+tint, which is the right choice for anything that is not a small bead: the
- *   lens displaces sampling positions, and on a wide capsule the shifted edge reads as a
- *   smear rather than as glass.
+ *   plain blur+tint. Radii come from [shape], so the same spec fits a circle and a pill;
+ *   what has to change between them is the band width, not the plumbing — a band that is
+ *   large relative to the short side leaves no flat glass in the middle and the surface
+ *   reads as a wave.
  */
 fun Modifier.lwqGlassSurface(
     controller: LwqGlassController?,

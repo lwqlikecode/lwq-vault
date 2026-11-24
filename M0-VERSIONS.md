@@ -115,3 +115,5 @@ Gradle 发行包来自腾讯镜像（官方源实测 25KB/s，镜像 3.2MB/s）�
 - **`adb exec-out screencap -p > x.png` 会坏图**：这台机器有多个 display，`screencap` 把 `[Warning] Multiple displays were found…` 打到 stdout，PNG 头被污染。正确做法是设备端落盘再 pull：`adb shell screencap -p /sdcard/x.png` 然后 `adb pull`。另外 **Windows PowerShell 5.1 的 `>` 会把二进制当文本重编码**，即便没有警告也会坏——要么走 pull，要么 `cmd /c` 重定向。
 - **不要用预览图的目测坐标点屏幕**。截图 1120×2436、工具返回的预览 882×1918，按比例换算后仍会错（键盘弹出/收起的两种状态下尤其明显）。用 `adb shell uiautomator dump /sdcard/ui.xml` + 读 `bounds` 拿真实矩形，例如底栏三个 tab 实测是 `[164,2184][428,2358]` / `[428,2184][692,2358]` / `[692,2184][956,2358]`。
 - 手势/动画验证仍按第 28 轮的约定：`input motionevent DOWN/MOVE/UP` 分步 + 按住期间截图，`animator_duration_scale 10` 放慢后必须恢复 `1`。长按拖动需要 `DOWN` 之后停 700–800ms 再发 `MOVE`，否则触发不到长按。
+- **`wm size` 压矮屏幕时点不开下拉选择器**：`LwqSelectRow` 的弹层卡片定位在行下方，屏幕只剩 1000px 时会整个落在可视区外，表现为"点了没反应"。要改设置项就先把 `wm size reset`。另外 `wm size` 变化会把应用踢回桌面（`topResumedActivity` 变成 launcher），截图前记得重新 `am start`。
+- **`api.github.com` 在本机直连可用**（715ms），`raw.githubusercontent.com` 也可用；`ghfast.top` / `jsdelivr` 备用。取上游参考实现时先查 `/repos/<owner>/<repo>` 拿 `default_branch`，再拉 `git/trees/<branch>?recursive=1` 定位真实路径——仓库根目录可能根本没有 `README.md`，凭它判断会误以为仓库不存在。

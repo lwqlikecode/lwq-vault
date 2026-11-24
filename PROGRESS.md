@@ -5,6 +5,57 @@
 
 ---
 
+## 2026-11-24 · 第 35 轮｜按上游源码重做折射：修掉三处实质错误、胶囊挂上 lens
+
+YG 指定「参考 wxxsfxyzm/InstallerX-Revived 的液态玻璃实现来做」，所以本轮先把上游源码取回来逐条对照，而不是继续调自己的参数。
+
+**做了什么**
+
+1. **取源码**：`api.github.com` 在本机直连可用（715ms），据此定位默认分支 `main` 与真实路径 `app/src/main/java/com/rosan/installer/ui/library/liquid/`，拉下 `Lens.kt` / `InnerShadow.kt` / `CombinedBackdrop.kt` / `Vibrancy.kt`，外加 `page/miuix/widgets/InstallerMiuixGlassNavigationBar.kt`（底栏接线）。落在仓库外 `D:\codex\refs\installerx\`，不进版本库。
+2. **对照出三处实质错误**（第 34 轮的实现虽然"能看见弧线"，但几何是错的）：
+   - **`size` 没除 `downscaleFactor`**。库文档写明「模糊之后图层按 `1/downscaleFactor` 录制，shader 拿到的是降采样坐标」。我们长度都除了、唯独 `size` 没除 → SDF 的半宽高翻倍，折射带整条落在可见边缘之外，只剩角落里一点点，**这就是当初必须把参数放大到 30/60 才勉强可见的真正原因**。
+   - **缺 `padding` 偏移**。`padding` 会把录制图层向外扩，shader 的 coord 空间因此比 `size` 每边多出 `padding`。上游用 `uniform float2 offset` 把它补回来（`centered = (coord + offset) - size/2`），我们直接 `coord - size/2` → 形状中心偏移 padding 像素。
+   - **位移方向反了**。上游把 `refractionAmount` 以**负值**传进 shader，采样点向内移，边缘显示的是更靠内的内容，于是边缘**放大**、内容被拽向球缘；我们传正值，采样点向外，是压缩/拖影。两者都"有弧线"，但只有前者像透镜。
+3. **四角半径改从 shape 读**（上游 `roundedRectCornerRadii()`）：`LwqLensSpec.cornerRadius` 删除。形状本就由 `lwqGlassSurface(shape = …)` 给出，手传一份等于允许两边漂移。改完后同一个 spec 同时适配球（四角 = 半尺寸）和胶囊（四角 = 半高），并按 `layoutDirection` 处理左右。
+4. **梯度改解析式**，替换原来的中心差分（降采样后半像素采样在圆角处方向不一致）。同时给两处 `normalize` 加 0 除保护——上游直接除长度，中心点与退化梯度会得到 NaN，在屏幕上表现为闪烁黑楔。
+5. **胶囊挂 lens**（常驻，无按压态）：band `12dp` / amount `10dp` / `depthEffect = false` / 无色散。参考实现底座是 24dp，但我们的胶囊只有 58dp 高——24dp 上下各一条带，中间只剩 10dp 平地，正是要避免的"波浪"。`depthEffect` 关掉是因为径向分量会让 4.5:1 的宽表面中部鼓起来。
+6. **让位链扩到模糊**。球原来是 `tint 0.90→0.50`、`sheen ×0.4`，本轮发现还漏了一环：球自身 `12dp` 的模糊已经把背景糊成一片灰，位移一片灰仍然是灰。改成 `blurRadius = 12dp × (1 - 0.75×进度)`，同时 `tint` 浅色降到 `0.30`、深色 `0.12`。**挤压时更清、更透**，物理上也对。
+7. **球参数按上游比例重定**：band `16→12dp`、amount `22→14dp`（上游是 56dp 球用 10/14）。
+
+**产物**
+
+- `core/designsystem/.../glass/LwqLens.kt`：重写。`LwqLensSpec` 去掉 cornerRadius、加四个 uniform（size/offset/cornerRadii/refractionAmount 取负）、`cornerRadiiPx()`、解析梯度 + 0 除保护、两段 AGSL 按上游权重表
+- `core/designsystem/.../navigation/LwqFloatingNavBar.kt`：`CapsuleLens` 常量 + 胶囊传 lens；球 `blurRadius` 随进度让位；`ballLens()` 参数重定；`ballTint()` 让位加深
+- `core/designsystem/.../glass/LwqGlass.kt`：`lens` 参数的 KDoc 从"宽胶囊上会糊"改成"带高相对短边要小"
+
+**怎么验的**（真机 9f0b9bce，浅色 + `wm size 1120x1100` 让列表穿到底栏下）
+
+1. 编译一次通过；装机后无 FATAL、无 shader 编译错误（logcat 只有一条正常的 `AdrenoVK` 驱动日志）。
+2. **先用夸张参数判定路径**：band 30 / amount 40（球半径 34dp）→ 球内被采成旁边的空白背景、整颗发白。这证明 shader 确实在跑、坐标系与方向都通，同时反证"参数越大越明显"是错的。
+3. **真实参数 A/B**（按住不动 vs 拖动到下一格，两张都在按住期间截图）：
+   - A 组：球是干净白圆，球内只有图标与"待办"标签，边缘平滑；
+   - B 组：球顶出现**一排被压缩的背景内容**（`Task Alpha` 的标题被拽到球缘、字形拉成竖条），球心区域不受影响。
+   放大 3 倍裁剪后两者的差别一眼可辨。
+4. 胶囊：深色裁剪放大后，右端圆角处能看到内容被弯折后的柔化过渡；但低对比背景下肉眼几乎不可见（与第 27/34 轮同一个物理事实）。
+5. 验完复原：`wm size reset`、主题回深色、`animator_duration_scale` 仍是 1、应用重启无崩溃。
+
+**踩到的新坑**
+
+1. **`size` 与 shader 坐标空间差一个 padding**。这是一条必须写进文档的库语义：`BackdropEffectScope.size` 是**不含 padding** 的逻辑尺寸，而 shader 的 `coord` 空间是**含 padding** 的图层。两者不能直接相减。
+2. **上游 `radiusAt(coord, …)` 用未平移的 `coord` 判象限**。四角半径相同时（球、pill）无差别，四角不同时要偏——我们改用 `centered`。
+3. **参数存在"甜点区"，过了反而更差**：位移一旦超过半径，采样点整个越出表面，采到的是玻璃旁边的空白，球内被刷白，看起来比不开还平。
+4. **玻璃自己的模糊会让折射失效**。位移搬的是像素，背景先被糊平，搬过来还是平的灰。所以让位的不只是 tint 与 sheen，还有 blur 半径。
+5. **`wm size` 压矮会让 `LwqSelectRow` 的下拉弹层被挤出可视区**：表现是"点主题模式没反应"，其实是弹层卡片定位在行下方、超出 1000px 的屏幕。恢复物理尺寸后一次点亮。另外 `wm size` 变化会把应用踢回桌面，需要重新 `am start`。
+
+**遗留**（BACKLOG 第 4 节同步更新）
+
+- 色散 7 采样是否值得：深色低对比背景下基本不可见，只有浅色 + 有内容时才有彩虹；这轮没有下结论。
+- 速度拉伸（按速度横纵缩放）、重力感应边缘高光（`sensor/DeviceTilt` + `highlight/GlassStroke*`）仍未接。
+- **InnerShadow（内阴影）与 Vibrancy（饱和度）没移植**：上游这两个用来给玻璃做"厚度"和"透过去更鲜"，本轮只搬了 Lens。记进 BACKLOG。
+- 胶囊 lens 的实际观感要在真实内容场景（列表/卡片压住底栏）下再复核一次，当前只有低对比背景的证据。
+
+---
+
 ## 2026-11-24 · 第 34 轮｜液态玻璃实现：自研 AGSL 折射跑通
 
 YG 说"先实现液态玻璃"，按 BACKLOG 第 4 节的方案动手。

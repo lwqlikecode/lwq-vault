@@ -243,6 +243,7 @@ internal fun MiuixFloatingNavBar(
                         controller = glass,
                         shape = pill,
                         tint = glassTint(tokens),
+                        lens = CapsuleLens,
                     )
                     // Glass-only surface cues. Blur alone is invisible whenever the page
                     // behind the bar is empty - a blurred black page is still black, which
@@ -286,7 +287,12 @@ internal fun MiuixFloatingNavBar(
                         controller = glass,
                         shape = CircleShape,
                         tint = ballTint(tokens, lensProgress.value),
-                        blurRadius = BallBlurRadius,
+                        // The bead sharpens as it is squeezed. A 12dp blur on a 68dp bead smears
+                        // its own backdrop into flat grey, and displacement of a flat grey field
+                        // is invisible — the lens had nothing legible left to move. This is the
+                        // same "get out of the way" rule the tint and sheen follow, applied to
+                        // the blur: at full drag the bead is nearly clear and the bend reads.
+                        blurRadius = BallBlurRadius * (1f - 0.75f * lensProgress.value),
                         lens = ballLens(lensProgress.value),
                     )
                     // Painted over the blur+tint, so the bead reads as lit from above.
@@ -364,19 +370,39 @@ internal fun MiuixFloatingNavBar(
 private fun ballLens(progress: Float): LwqLensSpec? {
     if (progress <= 0.01f) return null
     return LwqLensSpec(
-        // Sized against the bead (68dp): the band bends the outer ~half of the radius, which
-        // reads as a rim of bent content rather than as a smear. Stronger than the reference
-        // implementation (10/14 on a 56dp bead) because this app's dark pages are almost
-        // contrast-free — a low-contrast backdrop gives displacement nothing to move.
-        refractionHeight = 16.dp * progress,
-        refractionAmount = 22.dp * progress,
-        cornerRadius = BallSize / 2f,
+        // Proportions follow the reference implementation (10dp band / 14dp displacement on a
+        // 56dp bead): the band covers roughly the outer third of the radius, and the
+        // displacement stays below half of it. Going past that is measurable, not just
+        // aesthetic — a 40dp displacement on a 34dp radius samples clean past the surface, the
+        // bead fills with whatever plain backdrop sits beside it, and the drag looks *less*
+        // like glass, not more.
+        refractionHeight = 12.dp * progress,
+        refractionAmount = 14.dp * progress,
         depthEffect = true,
         // Dispersion is seven texture fetches per pixel, so only the bead ever enables it —
         // its area is one tab wide, and only while a drag is in progress.
         chromaticAberration = 0.5f * progress,
     )
 }
+
+/**
+ * Lens parameters for the capsule itself, held constant (no press ramp).
+ *
+ * The reference implementation's bottom bar uses a 24dp band. That is too much here: this
+ * capsule is only 58dp tall, so a 24dp band would leave 10dp of flat glass between two bent
+ * edges — i.e. the "wave" look. 12dp keeps the middle flat and confines the bend to a rim
+ * that reads as thickness.
+ *
+ * `depthEffect` is off: the radial term is what makes a small round bead look convex, but on
+ * a surface 4.5× wider than it is tall it bends the long edges towards the centre and the
+ * capsule starts to look like it is bulging in the middle.
+ */
+private val CapsuleLens = LwqLensSpec(
+    refractionHeight = 12.dp,
+    refractionAmount = 10.dp,
+    depthEffect = false,
+    chromaticAberration = 0f,
+)
 
 internal fun glassTint(tokens: LwqTokens): Color =
     if (tokens.colors.isLight) {
@@ -444,9 +470,13 @@ private fun ballFallback(tokens: LwqTokens): Color =
  */
 private fun ballTint(tokens: LwqTokens, lensProgress: Float = 0f): Color {
     val alpha = if (tokens.colors.isLight) {
-        0.90f - 0.40f * lensProgress
+        // Down to 0.30 at full drag. Measured, not guessed: at 0.50 the bead still read as a
+        // white disc with a smudge on one edge, because a half-opaque white wash over an
+        // already-white page leaves only ~50% of the displacement visible. Clearing it out
+        // is what turns the bead from "white circle" into "lens".
+        0.90f - 0.60f * lensProgress
     } else {
-        0.30f - 0.12f * lensProgress
+        0.30f - 0.18f * lensProgress
     }
     return Color.White.copy(alpha = alpha.coerceIn(0.05f, 1f))
 }
