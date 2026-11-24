@@ -38,7 +38,6 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Alarm
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
-import top.yukonga.miuix.kmp.icon.extended.Months
 import top.yukonga.miuix.kmp.icon.extended.Settings
 import top.yukonga.miuix.kmp.icon.extended.Theme
 import top.yukonga.miuix.kmp.icon.extended.UploadCloud
@@ -106,11 +105,9 @@ fun SettingsHomeScreen(onOpenTheme: () -> Unit, modifier: Modifier = Modifier) {
                 subtitle = "M3：精确闹钟、通知动作与重复规则",
                 icon = MiuixIcons.Regular.Alarm,
             )
-            LwqSettingsRow(
-                title = "系统日历",
-                subtitle = "M4：单向写入与日历选择",
-                icon = MiuixIcons.Regular.Months,
-            )
+            // The system-calendar entry used to sit here as an M4 placeholder. It is not a
+            // setting: the write target is picked per run in the calendar's own sheet, so the
+            // action lives where the data is (toolbox -> 日历 -> 写入), not in the settings hub.
         }
 
         Spacer(Modifier.height(LocalBottomBarInset.current + 16.dp))

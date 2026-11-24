@@ -1,26 +1,28 @@
 package com.lwq.baoku.feature.calendar
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.composable
-import com.lwq.baoku.core.designsystem.components.LwqCard
-import com.lwq.baoku.core.designsystem.components.LwqText
-import com.lwq.baoku.core.designsystem.navigation.LocalBottomBarInset
+import androidx.navigation.navArgument
 import com.lwq.baoku.core.featureapi.FeatureEntry
 import com.lwq.baoku.core.featureapi.ToolEntry
 import com.lwq.baoku.core.featureapi.toolRoute
+import java.time.LocalDate
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Months
+
+/** Argument carrying an ISO date (`2026-11-28`) into the day view. */
+const val CalendarDayArg = "date"
+
+/** Route pattern of the day view under the main-bar tab. */
+const val CalendarDayRoute = "calendar/day/{$CalendarDayArg}"
+
+/** Route pattern of the day view under the toolbox entry. */
+const val ToolboxCalendarDayRoute = "toolbox/calendar/day/{$CalendarDayArg}"
+
+fun calendarDayRoute(date: LocalDate): String = "calendar/day/$date"
+fun toolboxCalendarDayRoute(date: LocalDate): String = "toolbox/calendar/day/$date"
 
 class CalendarFeature : FeatureEntry {
     override val id = "calendar"
@@ -28,8 +30,18 @@ class CalendarFeature : FeatureEntry {
     override val icon = MiuixIcons.Regular.Months
     override val order = 1
 
+    // The day view takes the whole screen. Declared as the *pattern*, because that is what
+    // `NavDestination.route` reports for a parameterised destination.
+    override val immersiveRoutes = setOf(CalendarDayRoute)
+
     override fun registerGraph(builder: NavGraphBuilder, navController: NavHostController) {
-        builder.composable(id) { CalendarScreen() }
+        builder.composable(id) {
+            CalendarScreen(onOpenDay = { navController.navigate(calendarDayRoute(it)) })
+        }
+        builder.calendarDayDestination(
+            pattern = CalendarDayRoute,
+            navController = navController,
+        )
     }
 }
 
@@ -39,12 +51,8 @@ class CalendarFeature : FeatureEntry {
  * Two routes exist on purpose during the transition (`calendar` and `toolbox/calendar`): the
  * main-bar tab stays until the toolbox has proven itself, and Navigation will not let one route
  * be registered twice. The consequence is **two independent back stack entries** for what the
- * user thinks of as one screen.
- *
- * Hard rule that follows: any calendar state (current month, selected day, scroll position)
- * must live in a ViewModel or the data layer, keyed off the data — **never** in a `remember`
- * inside this screen. Today [CalendarScreen] is a placeholder with no state, which is the only
- * reason it is safe to share; the moment it grows state, that rule binds.
+ * user thinks of as one screen — which is why the month being shown lives in
+ * [CalendarMonthStore] and not in either destination's ViewModel.
  */
 class CalendarTool : ToolEntry {
     override val id = "calendar"
@@ -53,24 +61,42 @@ class CalendarTool : ToolEntry {
     override val icon = MiuixIcons.Regular.Months
     override val order = 0
 
+    /**
+     * The toolbox aggregates this into its own `immersiveRoutes`, so `:app` never learns that a
+     * tool has a second-level page. This is the first tool to declare one.
+     */
+    override val immersiveRoutes = setOf(ToolboxCalendarDayRoute)
+
     override fun registerGraph(builder: NavGraphBuilder, navController: NavHostController) {
-        builder.composable(toolRoute(id)) { CalendarScreen() }
+        builder.composable(toolRoute(id)) {
+            CalendarScreen(onOpenDay = { navController.navigate(toolboxCalendarDayRoute(it)) })
+        }
+        builder.calendarDayDestination(
+            pattern = ToolboxCalendarDayRoute,
+            navController = navController,
+        )
     }
 }
 
-@Composable
-fun CalendarScreen(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-    ) {
-        LwqCard {
-            LwqText("日历（M2/M4 实现）")
-            Spacer(Modifier.height(6.dp))
-            LwqText("月视图 / 日视图 / 与系统日历的单向写入")
-        }
-        Spacer(Modifier.height(LocalBottomBarInset.current + 16.dp))
+/**
+ * Registers a day view for whichever host is calling (main-bar tab or toolbox).
+ *
+ * Shared because the two hosts differ only in their route prefix; the screen itself is one
+ * composable reading one store.
+ */
+private fun NavGraphBuilder.calendarDayDestination(
+    pattern: String,
+    navController: NavHostController,
+) {
+    composable(
+        route = pattern,
+        arguments = listOf(navArgument(CalendarDayArg) { type = NavType.StringType }),
+    ) { entry ->
+        // A malformed argument can only come from a hand-crafted deep link, but falling back to
+        // today beats an empty screen whose back button is the only working control.
+        val date = entry.arguments?.getString(CalendarDayArg)
+            ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            ?: LocalDate.now()
+        CalendarDayScreen(date = date, onBack = { navController.popBackStack() })
     }
 }

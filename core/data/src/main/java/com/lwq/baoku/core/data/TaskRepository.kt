@@ -21,6 +21,16 @@ interface TaskRepository {
     fun observeById(id: Long): Flow<Task?>
     fun search(query: String): Flow<List<Task>>
 
+    /**
+     * Open tasks whose due instant falls in `[from, to)`.
+     *
+     * The calendar asks by month rather than by [TaskFilter] because a month is not one of
+     * the list tabs, and a filtered tab would silently change meaning as "today" moves.
+     * `to` is exclusive so `[first day of month, first day of next month)` covers exactly
+     * one month without double-counting the boundary day.
+     */
+    fun observeDueBetween(from: Instant, to: Instant): Flow<List<Task>>
+
     suspend fun create(
         title: String,
         notes: String = "",
@@ -80,6 +90,10 @@ class RoomTaskRepository(
 
     override fun search(query: String): Flow<List<Task>> =
         dao.search(query.trim()).map { rows -> rows.map(TaskEntity::toDomain) }
+
+    override fun observeDueBetween(from: Instant, to: Instant): Flow<List<Task>> =
+        dao.observeDueBetween(from.toEpochMilli(), to.toEpochMilli())
+            .map { rows -> rows.map(TaskEntity::toDomain) }
 
     override suspend fun create(
         title: String,

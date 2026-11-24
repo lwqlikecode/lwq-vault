@@ -132,7 +132,11 @@ fun BaokuApp() {
     // Aggregated from the registry - each feature declares its own, so adding a detail
     // page never means editing this file.
     val immersiveRoutes = remember { featureRegistry.flatMap { it.immersiveRoutes }.toSet() }
-    val showBottomBar = mode == LwqLayoutMode.Compact && currentId !in immersiveRoutes
+    // Match the **raw** route here, not the folded tab id. A tool's second-level page
+    // (`toolbox/calendar/day/{date}`) folds to `toolbox`, which is never in the set, so
+    // checking `currentId` would make every tool's `immersiveRoutes` silently inert - the tool
+    // would hide the bottom bar for nobody and the declaration would be dead code.
+    val showBottomBar = mode == LwqLayoutMode.Compact && rawRoute !in immersiveRoutes
     val floating = navBarStyle == LwqNavBarStyle.Floating
 
     // Animate the content inset together with the bar itself. Flipping it instantly made

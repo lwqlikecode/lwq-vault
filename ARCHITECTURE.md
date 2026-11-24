@@ -10,9 +10,9 @@
 ├── :core:data            领域模型 / Entity 映射 / TaskRepository / 同步元数据
 ├── :core:sync            WebDAV 引擎（M5）
 ├── :core:reminder        闹钟 / 通知 / RRULE（M3）
-├── :core:calendar        CalendarContract 单向写入（M4）
+├── :core:calendar        CalendarContract 单向写入（M4）：可写日历、任务→事件映射、幂等 upsert
 ├── :feature:tasks        待办列表 + 详情（M2，已完成）
-├── :feature:calendar     月/日视图（M2）；同时提供 `CalendarTool`
+├── :feature:calendar     日历工具（M4）：月视图 / 日视图 / 系统日历写入；同时提供 `CalendarTool`
 ├── :feature:toolbox      工具箱容器（第 40 轮）：只认识 `ToolEntry`，不认识任何具体工具
 └── :feature:settings     WebDAV / 皮肤 / 提醒 / 日历开关（M5-M6）
 ```
@@ -254,10 +254,13 @@ override val immersiveRoutes = setOf(TaskDetailRoutePattern)   // "tasks/detail/
 
 // :app
 val immersiveRoutes = remember { featureRegistry.flatMap { it.immersiveRoutes }.toSet() }
-val showBottomBar = mode == LwqLayoutMode.Compact && currentId !in immersiveRoutes
+// rawRoute, not currentId — see the warning right below
+val showBottomBar = mode == LwqLayoutMode.Compact && rawRoute !in immersiveRoutes
 ```
 
-带参数的目的地必须写**路由模式**（`"tasks/detail/{taskId}"`），因为 `NavDestination.route` 报的是模式而不是实际路径。
+**必须拿原始 route 匹配，不能用折叠后的 tab id。** `currentId` 会把 `toolbox/<id>` 折算成 `toolbox`（第 40 轮为了 tab 高亮加的），于是工具二级页 `toolbox/calendar/day/{date}` 在比较时早就不是它自己了，而 `toolbox` 又永远不在沉浸集合里——**工具声明 `immersiveRoutes` 等于写了个死常量**，界面上没有任何异常，只是底栏一直杵在那里。第 43 轮做日历日视图时才发现：声明对、聚合对、`flatMap` 对，唯独最后一步比错了变量。反过来，tab 高亮仍然必须用 `currentId`——两个变量各有用途，不能合并。
+
+带参数的目的地必须写**路由模式**（`"tasks/detail/{taskId}"`），因为 `NavDestination.route` 报的是模式而不是实际路径。工具的二级页同样要写模式（`"toolbox/calendar/day/{date}"`），且前缀不能省——导航图是平的。
 
 底栏隐藏后 `LocalBottomBarInset` 自动归零，页面末尾的 `Spacer` 相应收起，不需要页面自己判断。
 
@@ -306,6 +309,54 @@ TaskListViewModel                      :feature:tasks    只认识 StateFlow
 3. **`org.json` 的两个默认值都是坑**：`optString()` 对 JSON null 返回字面量 `"null"`，`optLong()` 返回 0。两者都会静默产生脏数据，所以全部读值都过一层 `stringOrNull` / `millisOrNull`。
 
 导出的行**不含软删墓碑**：这是给人用的数据副本，不是数据库备份。`sortOrder` 也不导出——导入时按到达顺序重新分配，所以"导出再导入"会保留相对顺序但重置间距。
+
+## 3.4 日历工具与系统日历（M4）
+
+日历是工具箱里的第一个正式工具，同时过渡期仍占着主栏第 1 格。它有两层要分开看：**日历自己的视图**（`:feature:calendar`）与**系统日历的边界**（`:core:calendar`）。
+
+### 视图：一个月只查一次
+
+月视图与日视图共用 `CalendarViewModel`，按"当前月"查一次 `TaskRepository.observeDueBetween(月初, 下月初)`（`to` 为开区间，跨月边界不重不漏）。**日视图不另开查询**——从网格点进去的日子一定落在当月，共用一份列表意味着网格上的点和日视图里的行不可能互相矛盾。
+
+当前月份存在进程级的 `CalendarMonthStore`，不在 ViewModel 里：日历有两条 route（`calendar` 与 `toolbox/calendar`）就是两个 back stack entry，月份放进任一 ViewModel 会随着入口不同显示不同月份。这是 BACKLOG 第 5 节在工具箱落地时定下的硬规矩的第一次真实使用。
+
+月视图用**点**而不是数字徽标：格子只有 48dp 宽，两位数会和日号抢位置，而月视图要回答的只是"这天有没有事"。
+
+### 单向写入：只推不拉
+
+`SystemCalendarGateway`（`:core:calendar`）是唯一碰 `CalendarContract` 的地方，四个动作：列可写日历、建事件、改事件、判事件是否还在。**不读系统日历的内容**——双向同步需要一套"用户在别的日历应用里改了这一行"的冲突模型，那是 M5 的题目。
+
+这套接口是**阻塞**的（`ContentResolver` 本来就是），由调用方放到 IO 线程，所以 `:core:calendar` 不依赖协程。
+
+### 幂等靠事件上的标记，不靠本地文件
+
+同一条待办写两次不能变成两条事件。识别顺序：
+
+1. `CalendarEventLinks`（`SharedPreferences`，`taskId -> eventId`）——本地兜底；
+2. 事件自带的 **`CUSTOM_APP_URI = lwq://task/<id>`**——重装也还在；
+3 都没有才算新建。
+
+第 43 轮实测过这条链真的成立：删掉 `lwq_calendar_links.xml`、重启进程、再写一次，仍然是**更新 6 条**、provider 里仍是 6 行，`customAppUri` 全部保留。也就是说 MIUI 的日历 provider 不会丢掉未知列。本地映射存在的意义只是那些会丢列的 provider。
+
+用 `SharedPreferences` 而不是 Room 表：这张映射丢了最多多写一条事件，而加一张表要付一个 schema 版本和一次迁移。
+
+更新前必须 `eventExists`：用户在自己的日历应用里删掉过的事件，下次写入应该**重建**，而不是对着一个死 id 静默失败。
+
+### 两条时间规则
+
+**全天事件必须锚在 UTC 午夜。** `CalendarContract` 就是这么定义全天事件的，传本地午夜会让事件在东八区落到前一天。实测核对：2026-11-24 的任务写进去是 `dtstart=1795478400000`，正好是 11-24 00:00 UTC。
+
+**定时任务保留原来的 instant**，不重新取整——事件落在应用认为到期的那一刻。没有时长字段，给 30 分钟。
+
+### provider 会给资源键
+
+MIUI 的本地日历返回 `calendar_displayName=calendar_displayname_local`、`account_name=account_name_local`（直接查 provider 取证过，不是我们的解析问题）。原样显示会被当成我们自己的 bug，所以 `SystemCalendar.label` 把"形如资源标识符"的值（全小写 + 数字 + 下划线）回退成「本地日历」，账号行同理隐藏。
+
+### 权限
+
+`READ_CALENDAR` + `WRITE_CALENDAR` 声明在 `:core:calendar` 的 manifest 里，**只在日历页点"写入"时请求**，不在启动时请求。这台 ROM 上弹一次对话框（"修改日历中的日程信息"）就把整组授予了——CALENDAR 是同一权限组。
+
+写入浮层里的日历选择**不用 `LwqSelectRow`**：它开 `Popup`，在 Dialog 里等于再叠一个窗口。改成几行自绘的可点行，代价是四行代码，换来不碰那类窗口问题。
 
 ## 4. 主题层（S4 完成）
 

@@ -26,4 +26,10 @@ dependencies {
     implementation(project(":core:feature-api"))
     implementation(project(":core:data"))
     implementation(project(":core:calendar"))
+
+    // CalendarViewModel + collectAsStateWithLifecycle, same as the task list.
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    // rememberLauncherForActivityResult, for the CALENDAR permission request.
+    implementation(libs.androidx.activity.compose)
 }

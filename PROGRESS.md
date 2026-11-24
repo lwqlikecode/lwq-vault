@@ -5,6 +5,57 @@
 
 ---
 
+## 2026-11-24 · 第 43 轮｜M4 日历工具：月/日视图 + 系统日历单向写入
+
+按 BACKLOG 第 6 节开工 M4。日历从占位页变成能用的工具，系统日历那一路从字段到事件全程真机取证。顺带修掉一个第 40 轮埋下的静默缺陷：**工具的 `immersiveRoutes` 在这之前是死代码**。
+
+**做了什么**
+
+1. **月视图**（`CalendarScreen`）。周一起始的 6 行网格，今天描边填色，有任务的日子在日号下方打点（最多 3 个）。用点不用数字徽标：格子只有 48dp 宽，两位数会跟日号抢位置，而月视图要回答的只是"这天有没有事"。点某天进日视图。
+2. **日视图**（`CalendarDayScreen`）。自带返回箭头 + 日期标题 + 当天任务卡片（全天/时间 + 重要度 + 备注）。它是一条**独立路由**，不是月视图下面展开的面板——这样才能顺带验工具的沉浸路由。
+3. **月份状态放进程级 `CalendarMonthStore`**。日历在过渡期有两个身份（主栏 tab `calendar` 与工具箱 `toolbox/calendar`），两条 route 就是两个 back stack entry；月份若放在任一 ViewModel 里，同一个日历会随着入口不同显示不同的月份。这条是第 40 轮就写下的硬规矩，本轮第一次真的需要它。
+4. **系统日历单向写入**（`:core:calendar` 从空壳到可用）。`SystemCalendarGateway`（查可写日历 / 建事件 / 改事件 / 判存活）+ `Task.toCalendarDraft()`（任务→事件）+ `CalendarSync`（幂等 upsert）+ `CalendarEventLinks`（taskId→eventId 的本地兜底）。浮层里选目标日历、授权、写入、显示"新建 N / 更新 N / 跳过 N（无日期）/ 失败 N"。
+5. **修 `:app` 的沉浸判断**。`showBottomBar` 原来用折算后的 `currentId` 去比 `immersiveRoutes`，而 `toolbox/calendar/day/{date}` 会被折成 `toolbox`，永远不在集合里——工具声明的沉浸路由一条都不会生效。改用 `rawRoute`。这是第 40 轮"把 toolbox/* 折回 toolbox"那条规则的漏账。
+6. 设置页删掉"系统日历 · M4：单向写入与日历选择"占位行：写入目标是一次一选，不是设置项，入口应该在数据所在的地方。
+
+**产物**
+
+- `core/calendar/.../SystemCalendar.kt`（模型 + `label`/`accountLabel` 资源键可读化）、`SystemCalendarGateway.kt`、`TaskCalendarMapping.kt`、`CalendarEventLinks.kt`、`CalendarSync.kt`、`AndroidManifest.xml`（READ/WRITE_CALENDAR）
+- `core/data/.../TaskRepository.kt`：新增 `observeDueBetween(from, to)`
+- `feature/calendar/.../`：`CalendarScreen.kt`、`CalendarDayScreen.kt`、`CalendarSyncSheet.kt`、`CalendarViewModel.kt`、`CalendarMonthStore.kt`、`CalendarFeature.kt`（两条入口各注册二级页 + `immersiveRoutes`）
+- `app/.../BaokuApp.kt`：沉浸判断改 `rawRoute`
+- `feature/settings/.../SettingsFeature.kt`：删占位行
+
+**怎么验的**（真机 9f0b9bce，11-24 17:4x）
+
+1. 月视图：`2026 年 11 月`、1 号落在「日」列（11-01 是周日，`lead = 6`）、24 号高亮 + 3 个点、28 号 1 个点、卡片「把本月 6 条待办写入系统日历」。
+2. 日视图：点 24 号 → `11 月 24 日 / 周二 · 今天 · 5 条待办` + 5 张卡；**dump 里没有底栏任何一项** → 沉浸生效。
+3. 工具箱入口：工具箱网格 1 张卡 → `toolbox/calendar` → 点 28 号 → 同样是沉浸日视图（`Distant`）。**这是 `ToolEntry.immersiveRoutes` 聚合链路的第一次实测**（含 `toolbox/` 前缀的二级路由）。
+4. 权限流：首次点写入弹系统对话框「允许"lwq的宝库"修改日历中的日程信息？」，选「仅在使用中允许」后立刻读到可写日历（CALENDAR 是同一权限组，READ 一并授予）。
+5. 首写：浮层显示「新建 6 条」。直接查 provider 取证——`content query --uri content://com.android.calendar/events` 得到 7 行（1 行设备原有 + 我们 6 行），标题全对，`allDay=1`，`eventTimezone=UTC`，`dtstart=1795478400000`（= 2026-11-24 00:00 UTC）与 `1795824000000`（= 11-28 00:00 UTC），日期一致。
+6. 幂等：再点一次 → 「更新 6 条」，provider 仍是 7 行。再**删掉本地映射 `shared_prefs/lwq_calendar_links.xml` 并重启进程**后写第三次 → 仍是「更新 6 条」、仍是 7 行 → 幂等靠的是事件上的 `customAppUri=lwq://task/<id>`，不是本地文件（`CUSTOM_APP_URI` 在 MIUI 日历 provider 上被保留）。
+7. 浅色 + MiuiX：网格/卡片/底栏玻璃正常。Material 3 浅色：写入按钮走 M3 主色、卡片 `surfaceContainerHigh`、底栏灰胶囊（无玻璃），几何一致。
+8. 贴底底栏（关闭悬浮）下再进日视图：dump 同样没有「工具箱」→ 两种底栏的隐藏都成立。
+9. 复原：MiuiX + 深色 + 悬浮底栏 + 玻璃开，前台待办页；`logcat -b crash` 空。
+
+**遗留**
+
+- 日视图里点任务不能跳待办详情。跨模块跳转要 `:feature:calendar` 认识 `tasks/detail/{id}` 这条 route，而 feature 之间不许互相依赖——要么在 `:core:feature-api` 加一份共享 route 常量，要么接受"日历只读"。本轮选了只读。
+- 已完成的任务不进月视图（`observeDueBetween` 与列表一致只查未完成）。完成了但当天仍想看到的情况，暂无表达方式。
+- 在系统日历里删掉的事件不会被我们清理映射，下次写入会当"已消失"重新建一条——这正是设计的意图，但反过来说明**应用侧没有删除/撤回入口**。
+- 事件只写了标题、备注、起止与全天标记；`reminderAt`/`rrule` 都还没往 `HAS_ALARM`/`RRULE` 里映射（那是 M3 的活）。
+- "第二个工具"仍无实证（见 BACKLOG 第 5 节第 3 项）：本轮证明的是"工具可以自己长出二级页、容器与 `:app` 装配零改动"，不是"再加一个工具只花一行"。
+
+**新坑（写进 ARCHITECTURE / 交接约定）**
+
+- **别用 `Get-Content` 读源码**。本机 PowerShell 5.1 默认按 GBK 解码，UTF-8 中文读出来是「璁剧疆」「鈥?」这类串——看起来像仓库被写坏了，其实文件是好的。已用 `read` 工具做反证（`SettingsFeature.title` 是「设置」）。读源码一律用 read/grep 工具或 `[System.IO.File]::ReadAllText($p, UTF8)`。写侧的老规矩（不许 `Set-Content -Encoding UTF8`）依然有效。
+- **沉浸路由必须拿原始 route 匹配**，不能用折叠后的 tab id。
+- **MIUI 本地日历的 provider 值是资源键**：`calendar_displayName=calendar_displayname_local`、`account_name=account_name_local`，直接显示像我们自己的 bug。`SystemCalendar.label` 已按"形如资源标识符"判断并回退成「本地日历」。
+- **全天事件必须是 UTC 午夜**：`dtstart` 传本地午夜会让事件在东八区落到前一天。已用 provider 里的毫秒数核对。
+- 写入浮层里**不要用 `LwqSelectRow`**：它开 `Popup`，在 Dialog 里等于再叠一个窗口。日历选择改成四行的自绘行。
+
+---
+
 ## 2026-11-24 · 第 42 轮｜修 LwqDialogSheet 的键盘触摸失效
 
 第 41 轮发现的缺陷 11：键盘弹出时浮层里的点击全部失效。这轮把它定位并修掉——改动只有一行属性，但定位过程值得记。
