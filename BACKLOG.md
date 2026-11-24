@@ -192,7 +192,12 @@ interface ToolEntry {
 ```kotlin
 // :app —— 和现在收集 FeatureEntry 完全同构
 val tools = listOf<ToolEntry>(CalendarTool())
-featureRegistry = listOf(TasksFeature(), ToolboxFeature(tools), SettingsFeature())
+featureRegistry = listOf(
+    TasksFeature(),      // order 0
+    CalendarFeature(),   // order 1 —— 过渡期保留
+    ToolboxFeature(tools), // order 2
+    SettingsFeature(),   // order 9
+)
 ```
 
 于是 `feature:calendar` 仍然只依赖 `core:*`，**不需要**依赖 `feature:toolbox`——现有的"feature 之间不许互相依赖"规则一个字都不用改。这是本设计成立的前提，别用"工具箱直接 import 各工具"的办法走捷径。
@@ -217,7 +222,7 @@ featureRegistry = listOf(TasksFeature(), ToolboxFeature(tools), SettingsFeature(
 
 **日历怎么搬**
 
-`CalendarFeature`（现为主栏 tab，`order = 1`）改成 `CalendarTool : ToolEntry`，主栏的 `1` 让给 `ToolboxFeature`。
+`CalendarFeature`（现为主栏 tab，`order = 1`）**过渡期原样保留**，同时新增一个 `CalendarTool : ToolEntry`（`order = 0`，`id = "calendar"`，route 为 `toolbox/calendar`），两者渲染**同一个** `CalendarScreen`。工具箱占 `order = 2`，不等于"日历让位"——四个 tab 并存，撤不撤主栏那个以后再定。
 
 `:feature:calendar` **保留为独立模块**，不并进 toolbox：M4 它要碰 `CalendarContract`、月/日视图、运行时权限，体量会远超一个"小工具"，独立模块才留得住它的边界。
 
@@ -235,11 +240,40 @@ featureRegistry = listOf(TasksFeature(), ToolboxFeature(tools), SettingsFeature(
 4. 工具声明的 `immersiveRoutes` 生效：进它的二级页时底栏隐藏。
 5. 两皮肤 × Compact/Medium/Expanded 都不错位。
 
-**待 YG 定的三件事**
+**已定的三件事（YG 第 33 轮拍板）**
 
-- [ ] 工具箱占主栏第三格（待办 · 工具箱 · 设置），还是收进设置当二级入口？
-- [ ] 日历搬走后主栏只留三项，还是「待办 · 日历 · 工具箱 · 设置」四项并存（过渡期）？
-- [ ] Expanded 双栏下工具箱是否也分栏（左侧工具列表 + 右侧工具内容），还是网格铺满、点进去整页？
+| 问题 | 结论 |
+|---|---|
+| 工具箱放哪 | **主栏第三格**。序号：待办 `0` · 日历 `1` · 工具箱 `2` · 设置 `9` |
+| 日历要不要从主栏撤 | **先过渡**：日历暂时两边都在（主栏一个 tab + 工具箱里一个入口），撤不撤以后再定 |
+| Expanded 下是否分栏 | **待定**。实现时先按「网格铺满、点进去整页」做，留 TODO 等真实平板数据再定 |
+
+⚠️ 过渡期有个必须绕开的坑：**日历会同时有两个身份**——`CalendarFeature : FeatureEntry`（主栏 tab，route `calendar`）和 `CalendarTool : ToolEntry`（route `toolbox/calendar`）。两条 route 各自合法（Navigation 不允许同一个 route 注册两次，所以不能共用一条），但它们会对应**两个独立的 NavBackStackEntry**。占位页无所谓；一旦日历有状态（当前月份、选中的日期），从主栏进和从工具箱进就会各自一份。
+
+因此过渡期就定下一条硬规矩：**日历的滚动/选择状态一律放 ViewModel 或数据层，按"当前月份"从数据库查，不许 remember 在 composable 里**。这样两个入口看到的永远是同一份事实，以后撤掉主栏那个 tab 时也不用迁移状态。
+
+**主栏变四项的连锁反应（实现前先算这笔账）**
+
+第 26 轮 YG 专门要求过浮动胶囊"收窄、不要铺满整屏"，当时定的公式是 `TabWidth(88dp) × tab 数`，上限 `maxWidth - 2×16dp`。手机可用宽 373dp → 上限 341dp：
+
+| tab 数 | 88dp × n | 结果 |
+|---|---|---|
+| 3（现状） | 264dp | 药丸形，正常 |
+| **4（加了工具箱）** | **352dp** | **超上限，退化成铺满 341dp** |
+| 5 | 440dp | 同样退化，且更挤 |
+
+也就是说：**直接把工具箱塞进去，底栏会退回到第 26 轮被否掉的样子。** 实现时要么把 `TabWidth` 降到 80dp（4×80=320dp，仍在 341 以内），要么改成 `TabWidth = min(88.dp, 可用宽 / tab 数)` 让它随数量自适应。后者更好，但会改动 3-tab 时的既定宽度，得重新跑一遍第 26–28 轮那套验证（球位置、吸附中心、玻璃宽度）。
+
+Medium / Expanded 用的是竖排 Rail，四个格子不构成问题——这条只影响手机。
+
+**怎么算做完**
+
+1. 主栏变成「待办 · 日历 · 工具箱 · 设置」，工具箱排在第三格。
+2. 工具箱网格里能看到日历，点进去可用；它和主栏那个日历 tab 渲染同一个 screen、读同一份数据。
+3. 再加一个"示例工具"（哪怕只显示一行字），验证扩展成本 = **一个 `ToolEntry` 实现 + registry 加一项，不改任何既有代码**。
+4. 工具声明的 `immersiveRoutes` 生效：进它的二级页时底栏隐藏。
+5. 两皮肤 × Compact/Medium/Expanded 都不错位；Expanded 下先不分栏，但要记 TODO。
+6. 撤主栏日历 tab 这件事**不做**，等 YG 再定。
 
 **成本**：`:core:feature-api` 契约约 40 行、`:feature:toolbox` 约 200 行（网格 + 工具 NavHost 宿主）、日历改造约 30 行、`:app` 装配约 20 行。合计约 300 行，无新依赖。
 
