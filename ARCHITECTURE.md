@@ -222,6 +222,10 @@ LwqText · LwqButton · LwqCard · LwqNavigationBar · LwqNavigationRail
 
 **滑动方向必须在点击时记录**，不要在 transition lambda 里比较 `initialState` / `targetState`：`popUpTo(start) { saveState }` + `restoreState` 会把 back stack 收起到起始页，两条 route 可能解析成同一个 id，方向判断会恒真。
 
+**但「回到第一个 tab」是例外，必须特判。** `popUpTo(start) + navigate(start)` 让 Navigation 把这次跳转当成 **pop**（栈由 2 层收到 1 层），于是走 `popEnter/popExit`，而这两条的方向映射是按「返回上一级」写的，会让第一个 tab 从右边滑进来——看起来就像动画反了。所以 pop 的两条 transition 里先判断 `targetState.destination.route == firstTabId`，命中则改用与 enter/exit 一致的方向映射。二级页返回（pop 目标是 `settings` 之类）仍走原映射。
+
+**`pointerInput` 的 block 只在 key 变化时重建，不是每次重组都重建。** 在里面直接读 `currentId`、回调或列表，等于把值冻结在创建那一刻——第 28 轮那个「球滑过去了页面不动」就是这么来的：启动时 block 捕获 `currentId = "tasks"`，之后切到设置页 block 不重建，拖回待办时 `items[target].id != currentId` 恒为 false，`onSelect` 被跳过。凡是长生命周期手势里要读的外部状态，一律 `rememberUpdatedState`。
+
 **系统返回预览已关闭**（`android:enableOnBackInvokedCallback="false"`）。Android 14+ 的 predictive back 会让系统自己绘制返回预览，与 NavHost 的 pop transition 叠加成"旧页半透明压在新页上"的残留。要重新启用它，必须把动画改成跟随手势进度的 `SeekableTransitionState`，不能只是把开关打开。
 
 验证手法（没有录屏工具时）：`settings put global animator_duration_scale 10` 会把 Compose 动画一起放慢，点击后延时截屏即可抓到过渡中间帧；验完记得把三个 scale 都恢复成 1。

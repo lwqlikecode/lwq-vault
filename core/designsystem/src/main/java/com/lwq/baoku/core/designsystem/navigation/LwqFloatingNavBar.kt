@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -120,6 +121,14 @@ internal fun MiuixFloatingNavBar(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
+    // Everything the drag's pointerInput block reads must come through rememberUpdatedState:
+    // that block is rebuilt only when its keys change, so a captured `currentId` would stay
+    // frozen at whatever it was when the block was created. Concretely, launching on the
+    // first tab left the gesture convinced it was still there, so dragging back to that tab
+    // skipped onSelect entirely - the ball moved and the page did not.
+    val latestCurrentId by rememberUpdatedState(currentId)
+    val latestOnSelect by rememberUpdatedState(onSelect)
+
     val selectedIndex = items.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
 
     // Continuous position in "tab index" units. Animatable on purpose: its own mutex makes
@@ -195,7 +204,7 @@ internal fun MiuixFloatingNavBar(
                                 dragPx = 0f
                                 ball.animateTo(target.toFloat(), LwqMotion.content<Float>(LwqSkin.Miuix))
                             }
-                            if (items[target].id != currentId) onSelect(items[target])
+                            if (items[target].id != latestCurrentId) latestOnSelect(items[target])
                         },
                         onDragCancel = {
                             scope.launch {

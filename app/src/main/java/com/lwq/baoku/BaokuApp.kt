@@ -83,6 +83,9 @@ fun BaokuApp() {
     val themeMode = LwqSettingsStore.themeMode
     val navBarStyle = LwqSettingsStore.navBarStyle
     val glassEnabled = LwqSettingsStore.glassEnabled
+    // Also the graph's start destination; tab transitions to it need special handling
+    // because popUpTo(start) makes Navigation report them as pops.
+    val firstTabId = featureRegistry.first().id
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentId = backStackEntry?.destination?.route ?: featureRegistry.first().id
     val navItems = featureRegistry
@@ -161,7 +164,7 @@ fun BaokuApp() {
                     ) {
                         NavHost(
                             navController = navController,
-                            startDestination = featureRegistry.first().id,
+                            startDestination = firstTabId,
                             modifier = Modifier.weight(1f),
                             enterTransition = {
                                 slideInHorizontally(LwqMotion.pageEnter(skin)) { width ->
@@ -174,15 +177,31 @@ fun BaokuApp() {
                                 } + fadeOut(LwqMotion.pageExit(skin))
                             },
                             popEnterTransition = {
-                                // Pop is always the reverse direction, whatever the last
-                                // forward push was.
+                                // Landing back on the first tab is a *tab switch*, not a
+                                // "back": popUpTo(start) collapses the stack, so Navigation
+                                // reports this as a pop even though the user simply jumped to
+                                // the leftmost tab. The stock pop mapping then slides the new
+                                // page in from the right, which reads as the animation running
+                                // backwards. For that one case, follow the tab order instead.
+                                val toFirstTab = targetState.destination.route == firstTabId
                                 slideInHorizontally(LwqMotion.pageEnter(skin)) { width ->
-                                    if (forward) -width / 5 else width / 5
+                                    val sign = if (toFirstTab) {
+                                        if (forward) 1 else -1
+                                    } else {
+                                        if (forward) -1 else 1
+                                    }
+                                    sign * width / 5
                                 } + fadeIn(LwqMotion.pageEnter(skin))
                             },
                             popExitTransition = {
+                                val toFirstTab = targetState.destination.route == firstTabId
                                 slideOutHorizontally(LwqMotion.pageExit(skin)) { width ->
-                                    if (forward) width / 10 else -width / 10
+                                    val sign = if (toFirstTab) {
+                                        if (forward) -1 else 1
+                                    } else {
+                                        if (forward) 1 else -1
+                                    }
+                                    sign * width / 10
                                 } + fadeOut(LwqMotion.pageExit(skin))
                             },
                         ) {

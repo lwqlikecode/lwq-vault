@@ -5,6 +5,53 @@
 
 ---
 
+## 2026-11-23 · 第 28 轮｜修底栏两处交互 bug
+
+**问题**
+YG 报了两条：① 待办页动画是反的；② 拖动底下那颗球划过去了，但页面没动。
+
+**Bug ②：球滑过去了，页面不切**
+根因是**闭包捕获陈旧值**。手势挂在 `Modifier.pointerInput(items.size, slotWidthPx)` 上，这个 block **只在 key 变化时重建**，而它在里面读了 `currentId`。App 启动时停在待办页（`currentId = "tasks"`），block 就在那一刻被创建并捕获了 `"tasks"`；之后切到设置页，block 并不会重建。于是拖回待办时：
+
+```kotlin
+if (items[target].id != currentId) onSelect(items[target])   // "tasks" != "tasks" -> false
+```
+
+判定为「已经在目标页」，`onSelect` 根本没被调用——但球已经 `animateTo` 过去了，于是出现「球在待办、页面还在设置」的错位。
+
+修法：所有手势闭包里读的外部状态都改走 `rememberUpdatedState`：
+
+```kotlin
+val latestCurrentId by rememberUpdatedState(currentId)
+val latestOnSelect by rememberUpdatedState(onSelect)
+```
+
+**Bug ①：回待办页时动画方向反了**
+`popUpTo(start) + navigate(start)` 让 Navigation 把「跳到最左边的 tab」当成**一次 pop**（返回栈由 2 层收到 1 层）。而 `popEnterTransition` / `popExitTransition` 的方向映射是按「返回上一级」设计的，正好与 tab 语义相反，于是待办页从**右边**滑了进来。
+
+修法：在 pop 的两条 transition 里判断目标是不是第一个 tab，是就改用与 enter/exit 一致的方向：
+
+```kotlin
+val toFirstTab = targetState.destination.route == firstTabId
+val sign = if (toFirstTab) (if (forward) 1 else -1) else (if (forward) -1 else 1)
+```
+
+设置二级页的返回不受影响（它 pop 的目标是 `settings` 而不是首个 tab，仍走原映射）。
+
+**产物**
+`core/designsystem/.../navigation/LwqFloatingNavBar.kt`、`app/.../BaokuApp.kt`。
+
+**怎么验的**（真机 9f0b9bce / Android 17）
+1. 设置页 → 拖球到「待办」→ 松手：球停在待办**且页面切到待办**（修复前只有球动）。
+2. `animator_duration_scale=10` 放慢后从设置点「待办」，700ms 抓中间帧：待办页从**左侧**滑入、设置页向右退出（修复前待办从右侧进来）。验完恢复 `1`。
+3. 进主题设置再返回：底栏恢复、无残留，pop 方向仍正确。
+4. `logcat` 无 FATAL、无 ANR。
+
+**踩到的新坑**
+**Compose 的 `pointerInput` block 不是每次重组都重建的**，它只在 key 变化时重建。在里面直接读外部变量（`currentId`、回调、列表）等于把值冻在创建那一刻。凡是要在长生命周期手势里读的状态，一律 `rememberUpdatedState`。
+
+---
+
 ## 2026-11-23 · 第 27 轮｜让「启用模糊」真的看得出区别
 
 **问题**
