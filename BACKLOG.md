@@ -184,6 +184,7 @@ InstallerX-Revived 的 `ui/library/liquid/`（Apache 2.0，改编自 [Kyant0/And
 
 **其它玻璃善后（与前四项独立）**
 
+- [ ] **胶囊常驻 lens 的帧耗时没量测**：胶囊现在每一帧都跑折射 shader（264×58dp 的面积，内部像素一次采样、边缘带内一次），而第 34 轮之前它只有模糊。玻璃开启时的滚动流畅度本来就没量化，这条让基数又变了。量法：`dumpsys gfxinfo com.lwq.baoku framestats` 对比玻璃开/关两个状态。
 - [ ] 拖动 fling 惯性——松手目前只有 `animateTo` 吸附，没有速度延续。
 - [ ] 玻璃扩到 `Attached` 底栏 / Dialog 浮层 / 卡片。
 
