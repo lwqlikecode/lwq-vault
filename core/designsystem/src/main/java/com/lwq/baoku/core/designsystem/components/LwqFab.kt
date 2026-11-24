@@ -28,12 +28,20 @@ import top.yukonga.miuix.kmp.icon.extended.Add
  * elevation and Material's is a rounded square, so keeping one shape across skins
  * means owning it here.
  *
- * **Not a glass surface, and it cannot be one.** A FAB sits *inside* the content container
- * that `Modifier.lwqGlassSource` records, so sampling that same backdrop from here makes the
- * recorded layer contain its own sampler: HWUI recurses through `RenderNode::prepareTreeImpl`
- * until the stack dies (verified — a native stack overflow with 500+ frames, not a Kotlin
- * exception). Glass is only legal on surfaces that are siblings *above* the recorded
- * container, which is exactly what the navigation bar is.
+ * **Why this is not a glass surface** — two separate findings, both measured:
+ *
+ * 1. *It cannot sample the shell's backdrop.* A FAB inside the content container that
+ *    `Modifier.lwqGlassSource` records would be sampling a layer that contains itself; HWUI
+ *    recurses through `RenderNode::prepareTreeImpl` until the native stack dies (500+ frames,
+ *    a tombstone rather than a catchable exception).
+ * 2. *Even with its own nested backdrop it buys nothing.* Recording a second backdrop on the
+ *    list pane and making the FAB its sibling **does work** (verified — no recursion, the disc
+ *    renders as tinted glass). But the list deliberately reserves `inset + 96dp` of bottom
+ *    padding so rows never run underneath the FAB, so what the FAB would sample is always
+ *    uniform card. A blur of uniform card is uniform card: the glass is invisible, and all
+ *    that is left is the tan tint and a second recorded layer per frame.
+ *
+ * The shell's bar works for the opposite reason: content genuinely scrolls under it.
  */
 @Composable
 fun LwqFab(
