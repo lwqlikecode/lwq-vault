@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lwq.baoku.core.designsystem.LwqSkin
 import com.lwq.baoku.core.designsystem.glass.LwqGlassController
+import com.lwq.baoku.core.designsystem.glass.LwqLensSpec
 import com.lwq.baoku.core.designsystem.glass.lwqGlassSurface
 import com.lwq.baoku.core.designsystem.theme.LocalLwqTokens
 import com.lwq.baoku.core.designsystem.theme.LwqMotion
@@ -139,6 +140,19 @@ internal fun MiuixFloatingNavBar(
     var dragging by remember { mutableStateOf(false) }
     var dragPx by remember { mutableFloatStateOf(0f) }
     var stretch by remember { mutableFloatStateOf(0f) }
+
+    // Refraction ramp for the bead: 0 = flat glass, 1 = fully bent. Tied to the drag so a
+    // resting bead runs no shader at all — the lens returns `content.eval(coord)` unchanged
+    // once refractionHeight reaches 0, so the idle cost is a single texture fetch.
+    // Mirroring the drag rather than a separate press state also means the bend releases at
+    // exactly the moment the bead springs back, which is what sells it as liquid.
+    val lensProgress = remember { Animatable(0f) }
+    LaunchedEffect(dragging) {
+        lensProgress.animateTo(
+            targetValue = if (dragging) 1f else 0f,
+            animationSpec = LwqMotion.content<Float>(LwqSkin.Miuix),
+        )
+    }
 
     // Settle after a tap (or after the drag's own snap, which lands on the same value).
     LaunchedEffect(selectedIndex) {
@@ -271,11 +285,12 @@ internal fun MiuixFloatingNavBar(
                     .lwqGlassSurface(
                         controller = glass,
                         shape = CircleShape,
-                        tint = ballTint(tokens),
+                        tint = ballTint(tokens, lensProgress.value),
                         blurRadius = BallBlurRadius,
+                        lens = ballLens(lensProgress.value),
                     )
                     // Painted over the blur+tint, so the bead reads as lit from above.
-                    .background(ballSheen(tokens), CircleShape)
+                    .background(ballSheen(tokens, lensProgress.value), CircleShape)
                     // The library's own edge highlight is tuned for card-sized surfaces and
                     // all but vanishes on a 68dp disc; this is what actually separates the bead
                     // from the capsule behind it.
@@ -339,6 +354,30 @@ internal fun MiuixFloatingNavBar(
  * Dark mode only lifts a little: a strong white wash over a black page turns the capsule
  * into a flat grey slab and kills the depth it is there to create.
  */
+/**
+ * Lens parameters for the drag bead, scaled by [progress] (0 at rest, 1 mid-drag).
+ *
+ * Null at rest on purpose: it keeps the modifier chain identical while nothing moves, and
+ * the surface falls back to plain blur+tint. Both lengths scale with progress so the bend
+ * grows in rather than snapping on, and reaches zero again as the bead settles.
+ */
+private fun ballLens(progress: Float): LwqLensSpec? {
+    if (progress <= 0.01f) return null
+    return LwqLensSpec(
+        // Sized against the bead (68dp): the band bends the outer ~half of the radius, which
+        // reads as a rim of bent content rather than as a smear. Stronger than the reference
+        // implementation (10/14 on a 56dp bead) because this app's dark pages are almost
+        // contrast-free — a low-contrast backdrop gives displacement nothing to move.
+        refractionHeight = 16.dp * progress,
+        refractionAmount = 22.dp * progress,
+        cornerRadius = BallSize / 2f,
+        depthEffect = true,
+        // Dispersion is seven texture fetches per pixel, so only the bead ever enables it —
+        // its area is one tab wide, and only while a drag is in progress.
+        chromaticAberration = 0.5f * progress,
+    )
+}
+
 internal fun glassTint(tokens: LwqTokens): Color =
     if (tokens.colors.isLight) {
         // A *dark* wash, not white. The blur of a #F7F7F7 page is #F7F7F7, so any white tint
@@ -396,25 +435,38 @@ private fun ballFallback(tokens: LwqTokens): Color =
  *
  * This is not a taste knob: both surfaces sample the *same* backdrop with the same kernel,
  * so a ball tinted like the capsule would blend into it completely and read as a painted
- * smear rather than a bead of glass. The difference in tint is the only thing separating
- * them, since the library gives us no refraction.
+ * smear rather than a bead of glass.
+ *
+ * It opens up as the lens ramps in. The tint is laid *over* the refracted result, so a
+ * bead opaque enough to separate from the capsule on a near-white page (0.90 in light
+ * mode) also hides the very displacement the lens is producing. Squeezed liquid being
+ * clearer is the right reading anyway.
  */
-private fun ballTint(tokens: LwqTokens): Color =
-    if (tokens.colors.isLight) {
-        Color.White.copy(alpha = 0.90f)
+private fun ballTint(tokens: LwqTokens, lensProgress: Float = 0f): Color {
+    val alpha = if (tokens.colors.isLight) {
+        0.90f - 0.40f * lensProgress
     } else {
-        Color.White.copy(alpha = 0.30f)
+        0.30f - 0.12f * lensProgress
     }
+    return Color.White.copy(alpha = alpha.coerceIn(0.05f, 1f))
+}
 
-/** Top-lit sheen painted over the blur, so the bead catches light like a raised volume. */
-private fun ballSheen(tokens: LwqTokens): Brush =
-    Brush.verticalGradient(
+/**
+ * Top-lit sheen painted over the blur, so the bead catches light like a raised volume.
+ *
+ * Faded out as the lens ramps in: the sheen sits *above* the glass, and at full strength it
+ * washes out exactly the band the refraction is bending.
+ */
+private fun ballSheen(tokens: LwqTokens, lensProgress: Float = 0f): Brush {
+    val strength = (1f - 0.6f * lensProgress).coerceIn(0.4f, 1f)
+    return Brush.verticalGradient(
         colors = if (tokens.colors.isLight) {
-            listOf(Color.White.copy(alpha = 0.55f), Color.Transparent)
+            listOf(Color.White.copy(alpha = 0.55f * strength), Color.Transparent)
         } else {
-            listOf(Color.White.copy(alpha = 0.22f), Color.Transparent)
+            listOf(Color.White.copy(alpha = 0.22f * strength), Color.Transparent)
         },
     )
+}
 
 /** Hairline rim: the only cue that the bead has an edge at all on a dark capsule. */
 private fun ballEdge(tokens: LwqTokens): Color =

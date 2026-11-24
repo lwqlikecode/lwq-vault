@@ -134,6 +134,27 @@ class XxxFeature : FeatureEntry {
 
 `0.9.5-beta` 把 `highlight/*`、`RuntimeShaderCache`、`sensor/DeviceTilt` 整体拆去了 `miuix-glass`（beta-only）。要玻璃高光就得留在 0.9.4——这是不引入 beta 的硬理由，不只是版本号洁癖。
 
+### 折射透镜（`glass/LwqLens.kt`）
+
+球的"液体感"来自一段自研 AGSL，注入点是库的 `BackdropEffectScope.runtimeShaderEffect(key, shader, uniformShaderName, configure)`：已被录进 `GraphicsLayer` 的 backdrop 会绑定成 `uniform shader content`，于是可以把采样坐标怎么搬这件事完全接管。
+
+> 早先这里记过"球内折射做不到，库不提供"——那是把"没有现成的透镜效果"误当成"不允许自定义效果"。库不提供的是**效果**，提供的是**接口**。
+
+| 部件 | 作用 |
+|---|---|
+| `LwqLensSpec` | 公开的纯数据参数（带高、位移、圆角、depthEffect、色散）。不含任何库类型，`miuix-blur` 仍是本模块的 `implementation` |
+| `BackdropEffectScope.lwqLens()` | internal；把 spec 换算成 uniform 并选择"无色散 / 7 采样色散"两段 shader 之一 |
+| `Modifier.lwqGlassSurface(..., lens =)` | 新增可空参数，null 时整条链与加这个特性之前逐字节一致 |
+
+算法：圆角矩形 SDF → 只有距边小于 `refractionHeight` 的带参与 → 带内沿 SDF 梯度（边缘法线）位移，剖面取 `1 - sqrt(1 - t²)` → `depthEffect` 再混一个径向分量让表面读起来是凸的 → 色散版额外做 7 通道采样，强度正比于 `x*y`，所以彩虹只聚在四角。
+
+四个实测约束：
+
+1. **`padding` 必须 ≥ `refractionAmount`**，否则位移后的采样越出录制图层，边缘出现一圈透明/发黑的光晕。
+2. **所有长度 uniform 要除以 `downscaleFactor`**：shader 跑在降采样纹理上，按屏幕像素给尺寸会让折射半径凭空翻倍。
+3. **tint 和 sheen 画在折射之上**，不透明度不随进度让位就等于白做。浅色下球的 0.90 白把折射盖得一点不剩，实测降到 0.50 才可见；sheen 同步降到 40%。
+4. **折射只有在球背后有内容时才看得见**。深色空白页面上，位移搬的是黑色，肉眼无差别——这与第 27 轮"玻璃在纯黑页面上不可见"是同一个物理事实，不是实现缺陷。验证必须让内容穿过（`wm size` 压矮屏幕），且用"静止 vs 拖动"两帧对比。
+
 Material 3 皮肤下 controller 恒为 null（`rememberLwqGlassController` 里判 skin），所以 M3 分支的渲染与加这个特性之前逐像素一致；设置页的开关也据此置灰。
 
 ## 3.2 沉浸路由（隐藏底栏的二级页面）
@@ -305,7 +326,7 @@ LwqNavigationBar · LwqNavigationRail
 ## 5. 当前已知缺陷
 
 1. ~~状态栏图标颜色与浅色背景冲突~~ —— S4 已修：`ApplySystemBarAppearance` 用 `tokens.colors.isLight` 设置 `isAppearanceLightStatusBars/NavigationBars`。
-2. 液态玻璃只接了悬浮底栏。`Attached` 底栏 / Dialog 浮层 / 卡片都没接；API 26–32 的降级只有代码兜底、无对应设备可验；模糊开启时每帧录制整个内容层，滚动流畅度未量化。**球内折射/放大是"未实现"而不是"做不到"**——第 31 轮取证更正：`BackdropEffectScope.runtimeShaderEffect(key, shader, uniform, configure)` 允许把自研 AGSL 注入 backdrop（同包还有 `colorControls` / `blur` / `progressiveBlur` / `noiseDither` / `effect(RenderEffect)`）。之所以此前记成"库不提供"，是把"没有现成透镜效果"误当成"不允许自定义效果"。实现方案、算法与坑见 BACKLOG 第 4 节。拖动同样没有 fling 惯性。
+2. 液态玻璃只接了悬浮底栏。`Attached` 底栏 / Dialog 浮层 / 卡片都没接；API 26–32 的降级只有代码兜底、无对应设备可验；模糊开启时每帧录制整个内容层，滚动流畅度未量化。球内折射**已实现**（第 34 轮，见 3.1「折射透镜」），剩余：胶囊本身没挂 lens、色散在低对比背景上不可见、拖动没有按速度的横向拉伸、重力感应高光未接。拖动同样没有 fling 惯性。
 3. ~~`LwqButton` 建而未用~~ —— 第 29 轮起用于编辑浮层的保存按钮与详情页操作。
 4. `featureRegistry` 仍然手写，未接 DI。
 5. `LwqSettingsStore` 是进程级单例 + SharedPreferences，没有 ViewModel 隔离，也尚未与其他设置项统一。`LwqDatabase.get()` 与 `taskRepository(context)` 同样是无 DI 的单例，S6 一起换掉。

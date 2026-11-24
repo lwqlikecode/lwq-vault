@@ -5,6 +5,45 @@
 
 ---
 
+## 2026-11-24 · 第 34 轮｜液态玻璃实现：自研 AGSL 折射跑通
+
+YG 说"先实现液态玻璃"，按 BACKLOG 第 4 节的方案动手。
+
+**做了什么**
+
+1. **`glass/LwqLens.kt`（新）**：`LwqLensSpec`（公开的纯数据参数）+ `BackdropEffectScope.lwqLens()`（internal）+ 两段 AGSL。算法照参考实现：圆角矩形 SDF → 只有边缘带参与折射 → 带内沿 SDF 梯度位移、剖面取 `1 - sqrt(1 - t²)` → `depthEffect` 混径向分量 → 色散版 7 采样、强度正比于 `x*y`（彩虹只聚在四角）。
+2. **`lwqGlassSurface` 加可空 `lens` 参数**：null 时修饰符链与之前完全一致。库类型仍然不外泄（`miuix-blur` 还是 `implementation`），外部只碰 `LwqLensSpec`。
+3. **球的折射进度绑拖动**：`Animatable` 0→1，用 `detectHorizontalDragGestures` 的 `onDragStart`/`onDragEnd` 驱动。静止时进度为 0 → spec 为 null → shader 不跑。用拖动而不是按压，是因为 `onDragStart` 在越过触摸阈值后才触发，弯折淡出正好与球回弹同刻发生。
+4. **让 tint 和 sheen 随进度让位**（关键修正，见下）。参数定在带 16dp / 位移 22dp / 色散 0.5×进度。
+
+**产物**
+
+- `core/designsystem/.../glass/LwqLens.kt`（新，~230 行）
+- `core/designsystem/.../glass/LwqGlass.kt`：`lwqGlassSurface` 加 `lens`，effects 里改为 `blur → lens → noiseDither`
+- `core/designsystem/.../navigation/LwqFloatingNavBar.kt`：`lensProgress`、`ballLens()`、`ballTint(tokens, progress)`、`ballSheen(tokens, progress)`
+
+**怎么验的**
+
+1. `:core:designsystem:compileDebugKotlin` **一次通过**——第 31 轮用 javap 拿到的签名（`runtimeShaderEffect` 的四参、`RuntimeShader.setFloatUniform` 的重载）都是对的，没有靠猜。
+2. 装机后拖球：无 FATAL、无 shader 编译错误（`logcat` 只多了一条 `AdrenoVK` 的正常编译日志）。
+3. **先做可行性判定再调参**：把带/位移临时放大到 30dp/60dp、关掉色散，压矮屏幕让列表行落到球下方，`motionevent` 按住截图——静止是干净圆、拖动时球左边缘的文字被**吸进球内**。确认 shader 真的在跑、方向也对，才调回真实参数。
+4. 真实参数下深色页效果偏弱（背景是 #000 和 #1C1C1C，几乎没对比度）。转浅色继续验，发现球的白 tint 把折射完全盖死。
+5. 最终 A/B（浅色 + `wm size 1120x1000` 让 `Task Alpha/Delta` 落在球下）：A 组静止是干净白圆；B 组拖动时球左缘出现被拉出的蓝色弧线、球内部进了内容。
+6. 验完 `wm size reset`、主题回深色、`animator_duration_scale` 仍是 1、无崩溃。
+
+**踩到的新坑**
+
+1. **tint 和 sheen 画在折射结果之上**，它们不随进度减弱就等于白做。浅色下球是 `White 0.90`，实测把折射盖得一点不剩；改成拖动时 `0.90 → 0.50`、sheen `×0.4` 之后才看得见。反过来讲这也是对的物理直觉：被挤压的液体本来就该更通透。
+2. **折射只有在球背后有内容时才可见**。位移搬的是像素，搬一片纯黑还是纯黑。满屏 2436px 下三个任务只占上半屏，球下面是空白 → 什么都看不见，必须先 `wm size` 压矮屏幕让内容穿到底栏下方。这跟第 27 轮"玻璃在纯黑页面上不可见"是同一个物理事实。
+3. **我拿了一张不该当基线的基线图**。中途发现底栏比"第 29 轮末"亮很多，一度以为是自己改坏了；取像素才发现：现在胶囊顶部 `#4D4D4D`，而那张 `m2-final.png` 是 `#1C1C1C`——后者正是第 27 轮记录的**玻璃关闭态**数值。也就是说那张图拍在 backdrop 还没录到内容的首帧，本来就不代表正常状态。**用来对比的基线图，本身也得是稳定态**。
+4. `wm size` 改完必须等重组（2s 以上）再截图，否则会拍到布局过渡中的中间帧。
+
+**遗留**（都已写进 BACKLOG 第 4 节）
+
+胶囊本身还没挂 lens；色散在低对比背景下不可见，是否值得 7 次采样待定；速度拉伸只做了位移拉伸、没有按速度的横纵缩放；重力感应高光未接；拖动仍无 fling 惯性。
+
+---
+
 ## 2026-11-24 · 第 33 轮｜工具箱三项决策落定，顺带查出底栏会顶破
 
 YG 对上一轮的三问给了答复。仍然只改文档，没有代码。

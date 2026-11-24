@@ -134,6 +134,10 @@ fun Modifier.lwqGlassSource(controller: LwqGlassController?): Modifier =
  * @param blurRadius kernel radius in dp.
  * @param highlightEdge draw the specular rim. Off for surfaces that already carry their
  *   own outline, so the two do not double up.
+ * @param lens optional refraction lens (see [LwqLensSpec]). Null leaves the surface as
+ *   plain blur+tint, which is the right choice for anything that is not a small bead: the
+ *   lens displaces sampling positions, and on a wide capsule the shifted edge reads as a
+ *   smear rather than as glass.
  */
 fun Modifier.lwqGlassSurface(
     controller: LwqGlassController?,
@@ -141,6 +145,7 @@ fun Modifier.lwqGlassSurface(
     tint: Color,
     blurRadius: Dp = LwqGlassDefaults.BlurRadius,
     highlightEdge: Boolean = true,
+    lens: LwqLensSpec? = null,
 ): Modifier {
     if (controller == null) return this
 
@@ -158,6 +163,10 @@ fun Modifier.lwqGlassSurface(
             effects = {
                 // `effects` runs inside a Density, so dp converts here without a lookup.
                 blur(blurRadius.toPx())
+                // Refraction is applied to the already-blurred backdrop: displacing first
+                // and blurring afterwards would soften the very edge curvature the lens is
+                // there to draw.
+                if (lens != null) lwqLens(lens)
                 noiseDither(BlurDefaults.NoiseCoefficient)
             },
             highlight = { highlight },

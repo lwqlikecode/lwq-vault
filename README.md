@@ -6,6 +6,10 @@
 
 ## 最新进展
 
+**2026-11-24 · 第 34 轮｜液态玻璃：自研 AGSL 折射跑通**
+
+球的液体感不再只靠 tint：新增 `glass/LwqLens.kt`，用 `BackdropEffectScope.runtimeShaderEffect()` 注入一段 AGSL，做「圆角矩形 SDF + 边缘带折射 + 7 采样色散」。拖动时折射随进度升起、静止时完全不跑 shader。两处关键发现：**tint 和 sheen 画在折射之上，不让位就等于白做**（浅色球 0.90 白把折射盖死，降到 0.50 才可见）；**折射只在球背后有内容时看得见**（深色空白页上位移搬的是黑色）。A/B 验证：压矮屏幕让列表行落到球下，静止是干净白圆，拖动时左缘被拉出内容弧线。
+
 **2026-11-24 · 第 33 轮｜工具箱三项决策落定（仍未开工）**
 
 主栏四项并存（待办 0 · 日历 1 · 工具箱 2 · 设置 9），日历先过渡、撤不撤以后定，Expanded 分栏待定。写清单时算出两个必须先解决的坑：**底栏加到 4 格会顶破**（`88dp × 4 = 352dp` 超过 341dp 上限，退化成第 26 轮被否掉的铺满形态），以及**日历过渡期有两个 route、两个 back stack entry**，所以它的状态必须进 ViewModel/数据层而不是 remember 在 composable 里。详见 [BACKLOG.md](BACKLOG.md) 第 5 节。
@@ -65,7 +69,7 @@ adb install -r -t app\build\outputs\apk\debug\app-debug.apk
 | 文件 | 内容 |
 |---|---|
 | [PROGRESS.md](PROGRESS.md) | **进度日志，每轮追加** |
-| [BACKLOG.md](BACKLOG.md) | **待办清单**：网络源、平板验证、导入导出剩余项、液态玻璃实现方案、工具箱设计、里程碑路线、技术债 |
+| [BACKLOG.md](BACKLOG.md) | **待办清单**：网络源、平板验证、导入导出剩余项、液态玻璃剩余项、工具箱设计、里程碑路线、技术债 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 模块树、可扩展性契约、布局断点、数据层、底栏实现、浮层、已知缺陷 |
 | [M0-VERSIONS.md](M0-VERSIONS.md) | 版本锁定、环境绑定、依赖源与踩坑记录 |
 | [M0-LAYOUT.md](M0-LAYOUT.md) | 设备矩阵、三档断点实测、决策依据 |
