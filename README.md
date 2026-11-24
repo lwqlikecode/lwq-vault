@@ -6,6 +6,10 @@
 
 ## 最新进展
 
+**2026-11-24 · 第 32 轮｜工具箱设计入库（未开工）**
+
+只动文档。日历计划表只是众多功能之一，未来还会有彼此不相关的小功能——所以主栏不能再"一个功能一个 tab"。方案写进 [BACKLOG.md](BACKLOG.md) 第 5 节：主栏只留「待办 · 工具箱 · 设置」，工具用新的 `ToolEntry` 契约住在工具箱里，`:feature:toolbox` 不认识任何具体工具（由 `:app` 装配），日历保留独立模块只改成实现该契约。三件要你定的事列在条目末尾。
+
 **2026-11-24 · 第 31 轮｜液态玻璃实现方案入库（未开工）**
 
 只动文档，没写功能代码。把自研 AGSL 折射的完整方案写进 [BACKLOG.md](BACKLOG.md) 第 4 节（算法、接线点、坑、验收标准），来源是 InstallerX-Revived 的分析材料。顺带更正一条错误结论：此前 `ARCHITECTURE.md` 记"球内折射做不到，`miuix-blur` 不提供"——`javap` 取证后确认 `BackdropEffectScope.runtimeShaderEffect()` 允许注入自研 AGSL，**这是"未实现"而不是"做不到"**。
@@ -57,7 +61,7 @@ adb install -r -t app\build\outputs\apk\debug\app-debug.apk
 | 文件 | 内容 |
 |---|---|
 | [PROGRESS.md](PROGRESS.md) | **进度日志，每轮追加** |
-| [BACKLOG.md](BACKLOG.md) | **待办清单**：网络源、平板验证、导入导出剩余项、液态玻璃实现方案、里程碑路线、技术债 |
+| [BACKLOG.md](BACKLOG.md) | **待办清单**：网络源、平板验证、导入导出剩余项、液态玻璃实现方案、工具箱设计、里程碑路线、技术债 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 模块树、可扩展性契约、布局断点、数据层、底栏实现、浮层、已知缺陷 |
 | [M0-VERSIONS.md](M0-VERSIONS.md) | 版本锁定、环境绑定、依赖源与踩坑记录 |
 | [M0-LAYOUT.md](M0-LAYOUT.md) | 设备矩阵、三档断点实测、决策依据 |

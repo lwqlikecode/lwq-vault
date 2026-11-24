@@ -40,6 +40,8 @@ class XxxFeature : FeatureEntry {
 
 `order` 控制导航栏顺序，`placement` 决定进主栏还是设置里的二级入口（`FeaturePlacement.Secondary`）。S6 会把这份手写 registry 换成 Hilt multibinding，届时第三件事也消失。
 
+> **即将引入第二层（未实现，设计见 BACKLOG 第 5 节）**：「工具箱」容器会把非核心功能收进去。到那时新增一个**小功能**不走上面这套——不进底栏、不新开 Gradle 模块，而是实现 `ToolEntry` 交给工具箱宿主呈现；只有核心功能（待办、设置这种要占主栏的）才继续用 `FeatureEntry`。看到这份文档时先想清楚是哪一类，别顺手又加一个底栏 tab。
+
 ## 3. 布局三档
 
 定义在 `:core:designsystem` 的 `LwqLayoutMode`，所有页面只读这一层：

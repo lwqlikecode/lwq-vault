@@ -155,7 +155,97 @@ InstallerX-Revived 的 `ui/library/liquid/`（Apache 2.0，改编自 [Kyant0/And
 
 ---
 
-## 5. 功能路线（按里程碑）
+## 5. 工具箱（Toolbox）—— 多功能容器 —— **未开始，设计已定**
+
+**为什么**
+
+现在的模型是"一个功能 = 一个 Gradle 模块 = 一个主底栏 tab"。对少数核心功能（待办、设置）这是对的，但 YG 的意图是**还会有很多彼此不相关的小功能**，日历计划表只是第一个。照这个模型，每加一个功能就要多一个底栏图标（底栏放不下五个以上）、多一个模块、多两处注册。
+
+需要第二层容器：主栏上只有一个「工具箱」，工具都住在里面。
+
+```
+主栏（FeatureEntry）      待办 · 工具箱 · 设置
+                                 ↓
+工具箱内部（ToolEntry）    日历 ·（以后：计算器、单位换算、二维码、白噪音…）
+```
+
+**第二层契约**（放 `:core:feature-api`，与 `FeatureEntry` 同处——两者都是"给 `:app` 装配用"的契约，不该散落）
+
+```kotlin
+interface ToolEntry {
+    val id: String                    // 工具箱内唯一，也是它的 route 段
+    val title: String
+    val description: String           // 工具箱列表里的副标题：这工具是干什么的
+    val icon: ImageVector
+    val order: Int
+    val immersiveRoutes: Set<String> get() = emptySet()   // 工具自己的二级页
+    fun registerGraph(builder: NavGraphBuilder, navController: NavHostController)
+}
+```
+
+与 `FeatureEntry` 的差异都是必要的：没有 `placement`（工具不进主栏），多一个 `description`（网格卡片要告诉用户这工具做什么）。
+
+**装配（关键：不新增任何模块依赖边）**
+
+`:feature:toolbox` **不认识任何具体工具**，只接收 `List<ToolEntry>`：
+
+```kotlin
+// :app —— 和现在收集 FeatureEntry 完全同构
+val tools = listOf<ToolEntry>(CalendarTool())
+featureRegistry = listOf(TasksFeature(), ToolboxFeature(tools), SettingsFeature())
+```
+
+于是 `feature:calendar` 仍然只依赖 `core:*`，**不需要**依赖 `feature:toolbox`——现有的"feature 之间不许互相依赖"规则一个字都不用改。这是本设计成立的前提，别用"工具箱直接 import 各工具"的办法走捷径。
+
+**路由**
+
+| 目的地 | route |
+|---|---|
+| 工具箱列表 | `toolbox` |
+| 单个工具 | `toolbox/<toolId>` |
+| 工具的二级页 | 工具自己注册，必须带 `toolbox/<toolId>/` 前缀 |
+
+⚠️ 前缀不是可选的：现在所有 route 都是扁平字符串，一个叫 `settings` 的工具会直接和主 feature 撞车。
+
+**沉浸路由**：`ToolboxFeature.immersiveRoutes = tools.flatMap { it.immersiveRoutes }`，由它统一往上报。`:app` 现有的聚合（`featureRegistry.flatMap { it.immersiveRoutes }`）不需要改。
+
+**UI**
+
+工具箱列表用 **2 列网格**（`LwqCard` + 图标 + 标题 + 描述）。不用列表——列表读起来像设置页，网格才像工具箱；工具少时两列也不会显得空。
+
+工具进去之后自己画标题栏，工具箱**不提供统一 AppBar**：日历那种顶部要放月份切换器的工具，跟容器提供的固定标题栏必然打架。
+
+**日历怎么搬**
+
+`CalendarFeature`（现为主栏 tab，`order = 1`）改成 `CalendarTool : ToolEntry`，主栏的 `1` 让给 `ToolboxFeature`。
+
+`:feature:calendar` **保留为独立模块**，不并进 toolbox：M4 它要碰 `CalendarContract`、月/日视图、运行时权限，体量会远超一个"小工具"，独立模块才留得住它的边界。
+
+**准入标准（防止工具箱退化成垃圾桶）**
+
+- 工具必须自包含：不读写待办数据、不依赖其他工具。
+- 工具需要共享能力（设置、数据库、主题）时，只能通过 `:core:*` 拿。
+- 工具超过约 1500 行、或需要自己的依赖时，才拆成独立 Gradle 模块；在那之前同一模块内按 `tool/<name>/` 分包足够。
+
+**怎么算做完**
+
+1. 主栏变成「待办 · 工具箱 · 设置」，日历从主栏消失。
+2. 工具箱网格里能看到日历，点进去可用（先仍是占位页也行）。
+3. 再加一个"示例工具"（哪怕只显示一行字），验证扩展成本 = **一个 `ToolEntry` 实现 + registry 加一项，不改任何既有代码**。
+4. 工具声明的 `immersiveRoutes` 生效：进它的二级页时底栏隐藏。
+5. 两皮肤 × Compact/Medium/Expanded 都不错位。
+
+**待 YG 定的三件事**
+
+- [ ] 工具箱占主栏第三格（待办 · 工具箱 · 设置），还是收进设置当二级入口？
+- [ ] 日历搬走后主栏只留三项，还是「待办 · 日历 · 工具箱 · 设置」四项并存（过渡期）？
+- [ ] Expanded 双栏下工具箱是否也分栏（左侧工具列表 + 右侧工具内容），还是网格铺满、点进去整页？
+
+**成本**：`:core:feature-api` 契约约 40 行、`:feature:toolbox` 约 200 行（网格 + 工具 NavHost 宿主）、日历改造约 30 行、`:app` 装配约 20 行。合计约 300 行，无新依赖。
+
+---
+
+## 6. 功能路线（按里程碑）
 
 - **M2 收尾**
   - [ ] 拖拽的边缘自动滚动（长列表目前只能把条目挪到当前屏内）
@@ -163,15 +253,15 @@ InstallerX-Revived 的 `ui/library/liquid/`（Apache 2.0，改编自 [Kyant0/And
   - [ ] 双栏模式下删掉被选中条目后清空右侧选择
   - [ ] 搜索防抖
 - **M3**：提醒（精确闹钟 / 通知动作 / RRULE）——`reminderAt`、`rrule` 字段已入库，无任何 UI
-- **M4**：日历视图 + CalendarContract 单向写入
+- **M4**：日历工具（月/日视图 + CalendarContract 单向写入）——它是工具箱里的第一个正式工具，落地顺序上跟随工具箱
 - **M5**：WebDAV 同步（`core:sync` 仍是空壳）
 - **M6**：设置完善、迁移到 DataStore
 
 ---
 
-## 6. 技术债
+## 7. 技术债
 
-- [ ] `featureRegistry` 手写，未接 DI；`LwqDatabase.get()`、`taskRepository()`、`LwqSettingsStore` 都是进程级单例，S6 一起换 Hilt + DataStore。
+- [ ] `featureRegistry` 手写，未接 DI；`LwqDatabase.get()`、`taskRepository()`、`LwqSettingsStore` 都是进程级单例，S6 一起换 Hilt + DataStore。**工具箱落地后这份手写装配会变成两处**（feature 列表 + tool 列表），迁移时一起处理，别只改一半。
 - [ ] `LwqTextField` 用的是 `BasicTextField` 旧重载（编译期 deprecation 警告），迁移到 `TextFieldState` 会牵动编辑器全部状态管理。
 - [ ] `purgeDeletedBefore()` 已备好但没有调用者——软删墓碑没有清理机制，会一直累积。
 - [ ] `spike/probe` 是独立构建的一次性探针，与主工程共用镜像配置但版本各自维护。
