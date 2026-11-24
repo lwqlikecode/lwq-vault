@@ -1,0 +1,29 @@
+第29轮：M2 待办核心（Room / 列表 / 详情 / 拖拽 / 搜索 / 软删）
+
+数据层
+- Room 2.8.5 + KSP 2.3.14 打通；core:database 建 TaskEntity / TaskDao / LwqDatabase，
+  schema 导出到 core/database/schemas 并入库，不做 destructive fallback
+- core:data 加领域模型 Task、Entity 映射、TaskRepository（接口 + Room 实现）与
+  dueBucket / dueLabel；sortOrder 用 1024 稀疏间距，拖拽只写被拖那一行
+
+界面
+- feature:tasks 从占位页变成可用功能：五个列表 tab、搜索、新建/编辑浮层、详情页、
+  长按拖拽重排、软删确认、Expanded 双栏
+- designsystem 新增 LwqIcon / LwqIconButton / LwqCheck / LwqTextField /
+  LwqSearchField / LwqChips / LwqDialogSheet / LwqFab / LwqEmptyState，
+  LwqTokens 加 danger 色
+- LwqText 改用 foundation BasicText：原先 style 只在 Material 分支生效，
+  Miuix 下字号层级做不出来
+
+架构
+- FeatureEntry 新增 immersiveRoutes，:app 不再硬编码二级页名单
+- LwqButton 首次投入使用（编辑浮层保存 / 详情页操作）
+
+构建
+- settings.gradle.kts 改为阿里云镜像优先：dl.google.com 在本机 TLS 握手被重置，
+  且 Gradle 对挂死的 socket 读既不报错也不超时，曾让一次构建静默卡死 15 分钟
+- gradle.properties 加 20s HTTP 连接 / 读取超时
+
+修复实测暴露的问题：拖拽松手先清零 offset 导致永不重排、Dialog 平台 dim 与自绘
+蒙层不同步导致关闭后闪白、Dialog 窗口持有焦点导致关闭后键盘不收、编辑器浮层在
+键盘下溢出、第 5 个 chip 被屏幕右缘裁掉。

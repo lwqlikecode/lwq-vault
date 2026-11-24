@@ -20,6 +20,9 @@ data class LwqColors(
     val primary: Color,
     val onPrimary: Color,
     val primaryContainer: Color,
+    /** Overdue / destructive emphasis. Distinct from [primary]: a late task must not
+     *  look like a highlighted one. */
+    val danger: Color,
     val textPrimary: Color,
     val textSecondary: Color,
     val divider: Color,

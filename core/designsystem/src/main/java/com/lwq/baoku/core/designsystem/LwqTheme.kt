@@ -79,6 +79,10 @@ fun LwqTheme(
                             primary = colors.primary,
                             onPrimary = colors.onPrimary,
                             primaryContainer = container,
+                            // Miuix's palette has no "error" semantic token we can read
+                            // here, so these two are ours: warm enough to flag an overdue
+                            // task in dark mode without glowing.
+                            danger = if (darkTheme) Color(0xFFFF8A80) else Color(0xFFD93025),
                             textPrimary = if (darkTheme) Color(0xFFF2F2F2) else Color(0xFF111111),
                             textSecondary = if (darkTheme) Color(0xFF9A9A9A) else Color(0xFF6B6B6B),
                             divider = colors.dividerLine,
@@ -118,6 +122,7 @@ fun LwqTheme(
                             primary = scheme.primary,
                             onPrimary = scheme.onPrimary,
                             primaryContainer = scheme.primaryContainer,
+                            danger = scheme.error,
                             textPrimary = scheme.onSurface,
                             textSecondary = scheme.onSurfaceVariant,
                             divider = scheme.outlineVariant,

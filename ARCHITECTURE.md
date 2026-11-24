@@ -4,14 +4,14 @@
 
 ```
 :app                      单 Activity + NavHost + 导航壳（唯一知道全部 feature 的地方）
-├── :core:designsystem    LwqTheme / LwqLayoutMode / 三档断点 / 液态玻璃（LwqGlass）
+├── :core:designsystem    LwqTheme / LwqLayoutMode / 三档断点 / 液态玻璃（LwqGlass）/ Lwq* 组件
 ├── :core:feature-api     FeatureEntry 契约
-├── :core:database        Room（M2 起）
-├── :core:data            Repository / 领域模型 / 同步元数据
+├── :core:database        Room：TaskEntity / TaskDao / LwqDatabase（schema 导出并入库）
+├── :core:data            领域模型 / Entity 映射 / TaskRepository / 同步元数据
 ├── :core:sync            WebDAV 引擎（M5）
 ├── :core:reminder        闹钟 / 通知 / RRULE（M3）
 ├── :core:calendar        CalendarContract 单向写入（M4）
-├── :feature:tasks        待办列表 + 详情（M2）
+├── :feature:tasks        待办列表 + 详情（M2，已完成）
 ├── :feature:calendar     月/日视图（M2）
 └── :feature:settings     WebDAV / 皮肤 / 提醒 / 日历开关（M5-M6）
 ```
@@ -136,16 +136,57 @@ Material 3 皮肤下 controller 恒为 null（`rememberLwqGlassController` 里�
 
 ## 3.2 沉浸路由（隐藏底栏的二级页面）
 
-`settings/theme` 这类二级页进入时整条底栏隐藏，页面独占屏幕。`:app` 用一个路由名单控制：
+`settings/theme`、`tasks/detail/{taskId}` 这类二级页进入时整条底栏隐藏，页面独占屏幕。
+
+**名单由各 feature 自己声明**，`:app` 只做聚合（第 29 轮改的，此前是一份 `:app` 里的硬编码集合）：
 
 ```kotlin
-val immersiveRoutes = setOf(ThemeSettingsRoute)
+// FeatureEntry
+val immersiveRoutes: Set<String> get() = emptySet()
+
+// 具体 feature
+override val immersiveRoutes = setOf(TaskDetailRoutePattern)   // "tasks/detail/{taskId}"
+
+// :app
+val immersiveRoutes = remember { featureRegistry.flatMap { it.immersiveRoutes }.toSet() }
 val showBottomBar = mode == LwqLayoutMode.Compact && currentId !in immersiveRoutes
 ```
 
-名单目前硬编码在 `BaokuApp.kt`，S6 会改成由各 feature 在 `FeatureEntry` 上声明（`immersiveRoutes: Set<String> get() = emptySet()`），那时新增二级页不需要动 `:app`。
+带参数的目的地必须写**路由模式**（`"tasks/detail/{taskId}"`），因为 `NavDestination.route` 报的是模式而不是实际路径。
 
 底栏隐藏后 `LocalBottomBarInset` 自动归零，页面末尾的 `Spacer` 相应收起，不需要页面自己判断。
+
+## 3.3 待办数据层（M2）
+
+三层，职责单向：
+
+```
+TaskEntity + TaskDao + LwqDatabase     :core:database   只认识 SQL
+Task + Importance + TaskFilter         :core:data       只认识语义
+TaskRepository (接口 + Room 实现)       :core:data       唯一的写入口
+TaskListViewModel                      :feature:tasks    只认识 StateFlow
+```
+
+`Task` 与 `TaskEntity` **有意分开**：实体可以为了同步自由加列，而列表页/详情页只面对领域模型，屏幕上不会出现 Room 类型。
+
+**列表是 (filter, query) 的单一派生流**：切 tab 与打字都是把同一条 Flow 指向另一个 DAO 查询，不存在"重新加载"这条会和别处打架的路径。搜索激活时**忽略当前 tab**（搜一个词就是搜这个词，不是"这个词在今天的部分"）。`stateIn(WhileSubscribed(5_000))` 让旋转屏幕不重开查询，页面真正离开才停。
+
+**"今天"是设备时区的自然日**，不是从当前时刻往前推 24 小时——否则 00:30 到期的任务会算进昨天。
+
+**排序用稀疏整数**：新行 = `MAX(sortOrder) + 1024`；拖拽只写被拖那一行，取新位置前后邻居的中点；只有间隙耗尽（相邻差 < 2）才整体重排成 `index * 1024`。代价是一次拖拽一条 UPDATE，而不是整表重写。**前提是行等高**（`TaskRowHeight = 64dp`），因为落点算的是 `startIndex + round(dragOffset / rowHeight)`；标题因此在列表里单行截断，全文在详情页看。
+
+**软删是真删的替代**：`deletedAt` 非空即隐藏，行留着当同步墓碑。所有查询都显式带 `deletedAt IS NULL`（没用 Room `@View`，为了把条件写进能直接读到的地方）。`purgeDeletedBefore` 已备好但还没人调用。
+
+**没有 `fallbackToDestructiveMigration()`**：弄丢用户的待办必须是明确动作，所以每次升版本都要配 Migration，schema 导出到 `core/database/schemas/` 一起入库。
+
+### 构建工具链（Room + KSP）
+
+| 组件 | 版本 | 说明 |
+|---|---|---|
+| `androidx.room` | 2.8.5 | runtime 走 `api` 暴露给 `:core:data`，compiler 只挂 `ksp` |
+| KSP | 2.3.14 | **2.3.0 起版本号与 Kotlin 解耦**，不再是 `<kotlin>-<ksp>` 格式；实测可在 Kotlin 2.4.21 下运行 |
+
+实体/DAO 改动后如果 KSP 没重新跑，`TaskDao_Impl` 会是旧的——症状是运行期 `IllegalStateException: Method not found`。改 DAO 后确认 `:core:database:kspDebugKotlin` 真的执行了。
 
 ## 4. 主题层（S4 完成）
 
@@ -157,10 +198,14 @@ LwqTheme(skin, themeMode)          ← 唯一入口，页面不碰上游主题
         ↓ 两支都发布
 LocalLwqTokens (LwqColors / LwqShapes / LwqSpacing) + LocalLwqSkin
         ↓
-LwqText · LwqButton · LwqCard · LwqNavigationBar · LwqNavigationRail
+LwqText · LwqButton · LwqCard · LwqIcon · LwqIconButton · LwqCheck · LwqFab
+LwqTextField · LwqSearchField · LwqChips · LwqDialogSheet · LwqEmptyState
+LwqNavigationBar · LwqNavigationRail
 ```
 
-页面只用 `Lwq*` 组件，禁止直接 import `top.yukonga.miuix.*` 或 `androidx.compose.material3.*` 的可视组件——那样另一个皮肤下必然崩（缺对应上游主题）。
+页面只用 `Lwq*` 组件，禁止直接 import `top.yukonga.miuix.*` 或 `androidx.compose.material3.*` 的可视组件——那样另一个皮肤下必然崩（缺对应上游主题）。`androidx.compose.foundation` 的原语（`BasicText`、`BasicTextField`、`LazyColumn`、`Canvas`）**不受此限**，它们是跨皮肤中性的。
+
+**排版也走 foundation，不走上游 `Text`。** 第 29 轮把 `LwqText` 改成 `BasicText`：字号层级不属于皮肤差异（列表标题在两边必须一样大），而旧版本把 `style` 前向到 Material 分支、在 Miuix 分支直接丢掉，导致正文根本做不出层次。附带好处是不用去猜 Miuix `Text` 那十几个内联类打包参数的名字。同理 `LwqTextField` / `LwqSearchField` 建在 `BasicTextField` 上，只有文字与光标来自 foundation，外壳（颜色、圆角、焦点环）全是我们的。
 
 `LwqCard` 默认 `fillMaxWidth()`，且写成 `Modifier.fillMaxWidth().then(modifier)`：**没有这条，卡片在 Column 里会按文字宽度收缩**；而 `then(modifier)` 放后面是为了让调用方显式 `width(...)` 仍能覆盖默认值。
 
@@ -205,6 +250,17 @@ LwqText · LwqButton · LwqCard · LwqNavigationBar · LwqNavigationRail
 4. Miuix `Card` 的内边距叫 `insideMargin`；Miuix 只暴露 `DropdownImpl` / `ListPopupContent` 原语，下拉弹层用 `androidx.compose.ui.window.Popup` 自己拼。
 5. **`Popup` 的 `onDismissRequest` 不消费那次点击**——同一击会继续传给锚点行的 `onClick`，导致「点一下关掉又立刻打开」。`LwqSelectRow` 的处理：行点击用 toggle，且 dismiss 后开 250ms 抑制窗口吃掉这次回声。
 
+### 浮层：`LwqDialogSheet` 与它的两个非显然的坑
+
+所有浮层走 `LwqDialogSheet`（`Dialog` + `tokens.colors.elevated` + `hairline` 描边 + 自绘蒙层），`LwqSelectRow` 的下拉同源。**不要用 `Popup`**：Popup 只能画自己的卡片，压在同色卡片上会消失；也**不要用 `surfaceVariant` 当浮层色**（浅色下比卡片暗、深色下比卡片亮，方向相反）。
+
+1. **平台的 dim 与自绘蒙层会打架。** `Dialog` 默认给背后窗口加 `FLAG_DIM_BEHIND`，那份 dim 由系统按自己的时钟淡出，与我们蒙层的 `reveal` 动画不同步——实测表现为 sheet 关闭后主界面**闪白约 1 秒**。修法是在拿到 `DialogWindowProvider` 的窗口后 `setDimAmount(0f)`，只留自绘那一层。
+2. **Dialog 窗口持有输入焦点。** sheet 关闭、窗口销毁时，窗口会把焦点交给第一个可聚焦节点——在这个 app 里就是搜索框，于是键盘悬在列表上不收，看起来像"浮层没关掉"。只调 `FocusManager.clearFocus()` 没用（清完窗口又把焦点还回去），必须把焦点**显式交回**列表根节点：根 `Column` 加 `focusable()` + `FocusRequester`，关闭浮层时 `requestFocus()`。
+
+内容区必须可滚动（`verticalScroll`）：键盘弹起后编辑浮层（标题 + 备注 + 两排 chips）比剩下的屏幕高，不滚动就只是把底部裁掉、够不着。
+
+`imePadding()` 要加在 sheet 卡片上，否则键盘会盖住输入框。**副作用**：sheet 会随键盘上下移动，所以自动化测试里不能沿用"键盘未弹出时"的坐标——要么先收键盘，要么每次重新 `uiautomator dump` 取 `bounds`。
+
 ## 4.2 动效
 
 `theme/LwqMotion.kt` 是唯一的来源，页面不得自己写 `tween(...)` 的数字：
@@ -233,11 +289,16 @@ LwqText · LwqButton · LwqCard · LwqNavigationBar · LwqNavigationRail
 ## 5. 当前已知缺陷
 
 1. ~~状态栏图标颜色与浅色背景冲突~~ —— S4 已修：`ApplySystemBarAppearance` 用 `tokens.colors.isLight` 设置 `isAppearanceLightStatusBars/NavigationBars`。
-2. ~~液态玻璃尚未实现~~ —— 第 24 轮已把 `miuix-blur` 0.9.4 接到悬浮底栏（见 3.1「液态玻璃」）。剩余：只接了悬浮底栏，`Attached` 底栏 / Dialog 浮层 / 卡片都没接；API 26–32 的降级只有代码兜底、无真机验证；模糊开启时每帧录制整个内容层，滚动流畅度未量化。
-3. `LwqButton` 目前没有用到，属于先建后用；样式细节未打磨。
-4. `featureRegistry` 手写，未接 DI。
-5. `LwqSettingsStore` 是进程级单例 + SharedPreferences，没有 ViewModel 隔离，也尚未与其他设置项统一。
-6. 平板上尚未重装验证双皮肤（`Expanded` 双栏 + Rail 的皮肤切换）。
+2. 液态玻璃只接了悬浮底栏。`Attached` 底栏 / Dialog 浮层 / 卡片都没接；API 26–32 的降级只有代码兜底、无对应设备可验；模糊开启时每帧录制整个内容层，滚动流畅度未量化。球内折射/放大做不到（0.9.4 不提供），拖动也没有 fling 惯性。
+3. ~~`LwqButton` 建而未用~~ —— 第 29 轮起用于编辑浮层的保存按钮与详情页操作。
+4. `featureRegistry` 仍然手写，未接 DI。
+5. `LwqSettingsStore` 是进程级单例 + SharedPreferences，没有 ViewModel 隔离，也尚未与其他设置项统一。`LwqDatabase.get()` 与 `taskRepository(context)` 同样是无 DI 的单例，S6 一起换掉。
+6. **平板上尚未重装验证。** `Expanded` 双栏与 Rail 皮肤切换只在手机上用 `wm size 3200x2436` 造宽屏验过，没有真实平板（25053RP5CC）数据；玻璃在 SDK 36 上是否同样工作也未验证。
+7. **拖拽没有边缘自动滚动。** 拖到列表可视区外不会滚动，所以长列表只能把条目挪到当前屏范围内；行等高 + 中点插入的逻辑本身是对的，缺的是 `LazyListState` 的边缘滚动循环。
+8. **截止时间没有日历选择器。** 只有「今天/明天/后天/无」加「全天/09:00/12:00/18:00/21:00」两排快捷项。落在更远日期的任务在编辑时会被显示成"今天"——不动保存则原值不变，但界面表达不了它。
+9. **双栏模式下删掉被选中的条目**，右侧会停在"这条待办不存在"，不会自动清空选择。
+10. 搜索没有防抖，每次按键都发一次 DAO 查询（条目量小，暂未优化）。
+11. `LwqTextField` 用的是 `BasicTextField` 的旧重载，编译期有 deprecation 警告；迁移到 `TextFieldState` 会牵动编辑器全部状态管理，留到需要 IME 组合输入优化时再做。
 
 ## 5. 构建
 

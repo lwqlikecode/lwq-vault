@@ -30,3 +30,10 @@ Thumbs.db
 
 # ---- Logs ----
 *.log
+
+# ---- Local verification artifacts ----
+# Screenshots and uiautomator dumps taken while testing on device, plus the
+# occasional thread dump used to diagnose a stuck build. Useful locally, never
+# part of the source.
+.shots/
+.jstack.txt

@@ -1,24 +1,19 @@
 package com.lwq.baoku.feature.tasks
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.composable
-import com.lwq.baoku.core.designsystem.components.LwqCard
-import com.lwq.baoku.core.designsystem.components.LwqText
-import com.lwq.baoku.core.designsystem.navigation.LocalBottomBarInset
+import androidx.navigation.navArgument
 import com.lwq.baoku.core.featureapi.FeatureEntry
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Tasks
+
+/** Route pattern of the detail destination; also what Navigation reports as `route`. */
+const val TaskDetailRoutePattern = "tasks/detail/{taskId}"
+
+/** Concrete route to open one task. */
+fun taskDetailRoute(id: Long): String = "tasks/detail/$id"
 
 class TasksFeature : FeatureEntry {
     override val id = "tasks"
@@ -26,26 +21,26 @@ class TasksFeature : FeatureEntry {
     override val icon = MiuixIcons.Regular.Tasks
     override val order = 0
 
-    override fun registerGraph(builder: NavGraphBuilder, navController: NavHostController) {
-        builder.composable(id) { TasksScreen() }
-    }
-}
+    // The detail page owns the whole screen: the floating bar would otherwise cover
+    // the editor's action rows and force a 120dp inset on a page that has nothing to
+    // scroll past it.
+    override val immersiveRoutes = setOf(TaskDetailRoutePattern)
 
-@Composable
-fun TasksScreen(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-    ) {
-        LwqCard {
-            LwqText("待办（M2 实现）")
-            Spacer(Modifier.height(6.dp))
-            LwqText("列表 / 详情 / 重要度 / 截止时间 / 拖拽排序")
+    override fun registerGraph(builder: NavGraphBuilder, navController: NavHostController) {
+        builder.composable(id) {
+            TasksScreen(
+                onOpenTask = { taskId -> navController.navigate(taskDetailRoute(taskId)) },
+            )
         }
-        // Keeps the last item clear of the floating bar; the scroll view itself still
-        // fills the screen so content passes underneath while scrolling.
-        Spacer(Modifier.height(LocalBottomBarInset.current + 16.dp))
+        builder.composable(
+            route = TaskDetailRoutePattern,
+            arguments = listOf(navArgument("taskId") { type = NavType.LongType }),
+        ) { entry ->
+            val taskId = entry.arguments?.getLong("taskId") ?: 0L
+            TaskDetailScreen(
+                taskId = taskId,
+                onBack = { navController.popBackStack() },
+            )
+        }
     }
 }

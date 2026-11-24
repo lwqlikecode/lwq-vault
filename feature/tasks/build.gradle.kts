@@ -25,4 +25,8 @@ android {
 dependencies {
     implementation(project(":core:feature-api"))
     implementation(project(":core:data"))
+
+    // ViewModel + collectAsStateWithLifecycle for the task list state.
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
 }

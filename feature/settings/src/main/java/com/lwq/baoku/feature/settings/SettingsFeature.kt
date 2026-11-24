@@ -52,6 +52,10 @@ class SettingsFeature : FeatureEntry {
     override val icon = MiuixIcons.Regular.Settings
     override val order = 9
 
+    // The theme page owns the whole screen, so the bottom bar hides on it. Declared
+    // here (not in :app) so a second-level page never needs a navigation-shell edit.
+    override val immersiveRoutes = setOf(ThemeSettingsRoute)
+
     override fun registerGraph(builder: NavGraphBuilder, navController: NavHostController) {
         builder.composable(id) {
             SettingsHomeScreen(onOpenTheme = { navController.navigate(ThemeSettingsRoute) })

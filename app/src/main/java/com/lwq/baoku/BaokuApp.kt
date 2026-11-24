@@ -56,7 +56,6 @@ import com.lwq.baoku.core.featureapi.FeatureEntry
 import com.lwq.baoku.core.featureapi.FeaturePlacement
 import com.lwq.baoku.feature.calendar.CalendarFeature
 import com.lwq.baoku.feature.settings.SettingsFeature
-import com.lwq.baoku.feature.settings.ThemeSettingsRoute
 import com.lwq.baoku.feature.tasks.TasksFeature
 
 /**
@@ -101,10 +100,10 @@ fun BaokuApp() {
         navController.navigateTo(item.id)
     }
 
-    // Full-screen destinations inside a tab: the bottom bar hides so the page owns the
-    // whole screen. Kept as an explicit list for now; S6 replaces it with a route flag
-    // declared by each feature.
-    val immersiveRoutes = remember { setOf(ThemeSettingsRoute) }
+    // Full-screen destinations: routes that take over the screen hide the bottom bar.
+    // Aggregated from the registry - each feature declares its own, so adding a detail
+    // page never means editing this file.
+    val immersiveRoutes = remember { featureRegistry.flatMap { it.immersiveRoutes }.toSet() }
     val showBottomBar = mode == LwqLayoutMode.Compact && currentId !in immersiveRoutes
     val floating = navBarStyle == LwqNavBarStyle.Floating
 

@@ -15,6 +15,21 @@
 | Compose BOM | `androidx.compose:compose-bom:2026.11.01` | 其 foundation 1.13.0 要求编译 SDK ≥ 37.1 |
 | Miuix | `top.yukonga.miuix.kmp:miuix-ui:0.9.4` | Maven Central 可用，真机渲染通过 |
 | miuix-blur | `top.yukonga.miuix.kmp:miuix-blur:0.9.4` | 液态玻璃底座（第 24 轮）。**AAR 自带 `minSdkVersion=33`**，需 `tools:overrideLibrary` |
+| KSP | **2.3.14** | 第 29 轮。**2.3.0 起版本号与 Kotlin 解耦**，不再有 `<kotlin>-<ksp>` 格式；实测在 Kotlin 2.4.21 下正常产出 `TaskDao_Impl` |
+| Room | **2.8.5** | 第 29 轮。`room-runtime` 用 `api` 暴露，`room-compiler` 只挂 `ksp`；schema 导出到 `core/database/schemas/` 并入库 |
+
+## 1.1 依赖源（不是版本问题，但会伪装成构建挂死）
+
+`dl.google.com` 在本机**无法完成 TLS 握手**（`基础连接已经关闭: 发送时发生错误`），而 Gradle 遇到挂死的 socket 读**既不报错也不超时**。第一次给 `:core:database` 引入 Room 时，`:core:database:compileDebugKotlin` 在 `Calculating task graph` 卡了整整 15 分钟：daemon 日志一行不涨、`caches/modules-2` 一个字节不写、唯一可见的是 `Get-NetTCPConnection` 里一条到 Cloudflare 的 `ESTABLISHED`。
+
+取证方式（比反复试构建快得多）：
+
+```powershell
+Invoke-WebRequest -UseBasicParsing -TimeoutSec 12 `
+  -Uri "https://maven.aliyun.com/repository/google/androidx/room/room-runtime/2.8.5/room-runtime-2.8.5.pom"
+```
+
+阿里云镜像 33ms 返回、`dl.google.com` 直连失败 → 结论是网络而不是版本。修法见 `settings.gradle.kts`（镜像优先，官方留在后备）+ `gradle.properties`（`http.connectionTimeout` / `http.socketTimeout` 各 20s，让后备源快速失败而不是静默挂住）。改完同一条命令 71 秒通过。
 
 ## 2. 宿主机事实
 
@@ -73,6 +88,8 @@ Gradle 发行包来自腾讯镜像（官方源实测 25KB/s，镜像 3.2MB/s）�
    `<uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />`
    即可。**不要**为此把工程 minSdk 抬到 33。
 9. **`miuix-glass` 只有 `0.9.5-beta*`**，且 `miuix-blur` 0.9.5-beta 把 `highlight/*`、`RuntimeShaderCache`、`sensor/DeviceTilt` 整体移去了那边。想要玻璃描边高光就必须停在 `miuix-blur:0.9.4`，不能跟着 beta 升。
+10. **KSP 的版本号在 2.3.0 之后与 Kotlin 解耦**，Maven Central 上不存在 `2.4.21-x.y.z`。查 `maven-metadata.xml` 的实际列表，不要按旧格式推断版本号。
+11. **Gradle 的依赖解析会静默挂死**：socket 读挂住时既不抛异常也不走超时，表现为"构建无输出、无文件写入、CPU 也不动"。加了 `systemProp.org.gradle.internal.http.*Timeout` 才能让它失败得可见。
 
 ## 6. 真机
 
@@ -81,3 +98,9 @@ Gradle 发行包来自腾讯镜像（官方源实测 25KB/s，镜像 3.2MB/s）�
 - 屏幕 1120×2436，密度 480（≈373dp 宽，手机形态）
 
 > 平板适配需要另找一台设备或建 AVD，这台只有手机形态。
+
+## 7. 截图与坐标（自动化验证必须知道的）
+
+- **`adb exec-out screencap -p > x.png` 会坏图**：这台机器有多个 display，`screencap` 把 `[Warning] Multiple displays were found…` 打到 stdout，PNG 头被污染。正确做法是设备端落盘再 pull：`adb shell screencap -p /sdcard/x.png` 然后 `adb pull`。另外 **Windows PowerShell 5.1 的 `>` 会把二进制当文本重编码**，即便没有警告也会坏——要么走 pull，要么 `cmd /c` 重定向。
+- **不要用预览图的目测坐标点屏幕**。截图 1120×2436、工具返回的预览 882×1918，按比例换算后仍会错（键盘弹出/收起的两种状态下尤其明显）。用 `adb shell uiautomator dump /sdcard/ui.xml` + 读 `bounds` 拿真实矩形，例如底栏三个 tab 实测是 `[164,2184][428,2358]` / `[428,2184][692,2358]` / `[692,2184][956,2358]`。
+- 手势/动画验证仍按第 28 轮的约定：`input motionevent DOWN/MOVE/UP` 分步 + 按住期间截图，`animator_duration_scale 10` 放慢后必须恢复 `1`。长按拖动需要 `DOWN` 之后停 700–800ms 再发 `MOVE`，否则触发不到长按。

@@ -311,6 +311,9 @@ fun LwqSelectRow(
             val view = LocalView.current
             SideEffect {
                 val dialogWindow = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+                // Same reason as LwqDialogSheet: the platform's own dim would fade out on
+                // its own schedule, separate from the scrim drawn here.
+                dialogWindow.setDimAmount(0f)
                 WindowCompat.getInsetsController(dialogWindow, view).apply {
                     isAppearanceLightStatusBars = tokens.colors.isLight
                     isAppearanceLightNavigationBars = tokens.colors.isLight

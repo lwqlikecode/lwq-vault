@@ -6,9 +6,9 @@
 
 ## 最新进展
 
-**2026-11-23 · 第 28 轮｜修底栏两处交互 bug**
+**2026-11-24 · 第 29 轮｜M2 待办核心落地**
 
-① 球滑过去页面不切：`pointerInput` 的 block 只在 key 变化时重建，里面读的 `currentId` 被冻在启动那一刻，判定「已在目标页」于是跳过了 `onSelect`。改走 `rememberUpdatedState`。② 回待办页动画反向：`popUpTo(start)` 让 Navigation 把「跳到最左 tab」当成 pop，而 pop 的方向映射是按「返回上一级」设计的——给首个 tab 特判方向。
+`:core:database` / `:core:data` / `:feature:tasks` 从空壳变成可用功能：Room 2.8.5 + KSP 2.3.14 建表（schema 入库），五个列表（今天/计划/全部/重要/已完成）、新建与编辑浮层、详情页、长按拖拽排序、搜索、软删全部真机跑通；Expanded 双栏用 `wm size` 造出宽屏验证。顺带把 `immersiveRoutes` 从 `:app` 硬编码改成由 `FeatureEntry` 声明。途中最大的一笔是构建：`dl.google.com` 在本机 TLS 被重置且 Gradle 不超时，卡死 15 分钟，改阿里云镜像后 71 秒通过。
 
 → 完整日志见 **[PROGRESS.md](PROGRESS.md)**
 
@@ -16,11 +16,13 @@
 
 | 项 | 状态 |
 |---|---|
-| 里程碑 | **M0 基建** 进行中（S1 构建链、S2 Miuix、S3 多模块骨架、S4 双皮肤均已完成） |
+| 里程碑 | **M0 基建完成**；**M2 待办核心完成**（日历与同步未开始） |
 | 可装机 APK | `app/build/outputs/apk/debug/app-debug.apk` |
-| 功能完整度 | 导航骨架 + 设置页底栏切换与液态玻璃；待办/日历/同步均为占位页 |
-| 构建 | Gradle 9.6.1 · AGP 9.4.1 · JBR 21 · compileSdk 37.2 · minSdk 26 |
-| 验证设备 | 手机 M610BB（Android 17 / SDK 37）、平板 25053RP5CC（Android 16 / SDK 36） |
+| 功能完整度 | 待办可用：列表 / 详情 / 新建 / 编辑 / 拖拽排序 / 搜索 / 软删 / 双栏；日历、WebDAV、提醒仍是占位 |
+| 数据 | Room `lwq-vault.db`（version 1，schema 导出至 `core/database/schemas/`，无 destructive fallback） |
+| 构建 | Gradle 9.6.1 · AGP 9.4.1 · JBR 21 · compileSdk 37.2 · minSdk 26 · Kotlin 2.4.21 · KSP 2.3.14 |
+| 依赖源 | 阿里云镜像优先（`dl.google.com` 在本机不可达，见 M0-VERSIONS.md） |
+| 验证设备 | 手机 M610BB（Android 17 / SDK 37）已验；平板 25053RP5CC（Android 16 / SDK 36）**未连接、未验证** |
 
 ## 构建
 

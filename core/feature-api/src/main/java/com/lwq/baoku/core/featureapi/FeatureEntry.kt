@@ -29,6 +29,16 @@ interface FeatureEntry {
     /** Where this feature shows up in navigation. */
     val placement: FeaturePlacement get() = FeaturePlacement.Primary
 
+    /**
+     * Routes owned by this feature that take over the whole screen, hiding the bottom
+     * bar while they are on top. Declared here rather than as a list inside `:app` so a
+     * feature can add a detail page without editing the navigation shell.
+     *
+     * Use the route *pattern* for parameterised destinations (`"tasks/detail/{id}"`),
+     * because that is what `NavDestination.route` reports.
+     */
+    val immersiveRoutes: Set<String> get() = emptySet()
+
     /** Register this feature's destinations into the app graph. */
     fun registerGraph(builder: NavGraphBuilder, navController: NavHostController)
 }

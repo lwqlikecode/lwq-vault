@@ -5,6 +5,61 @@
 
 ---
 
+## 2026-11-24 · 第 29 轮｜M2 待办核心落地（Room → 列表 → 详情 → 拖拽 → 搜索 → 软删）
+
+**做了什么**
+
+从零把 `:core:database` / `:core:data` / `:feature:tasks` 三个空壳填成可用的待办功能。这条链路第一次让工程有真实数据。
+
+- **Room + KSP 工具链**：引入 `androidx.room` 2.8.5 + KSP 2.3.14。KSP 从 2.3.0 起放弃了 `<kotlin>-<ksp>` 的版本格式，现在与 Kotlin 版本独立，实测能在 Kotlin 2.4.21 下跑。schema 导出到 `core/database/schemas/` 并入库（`exportSchema = true`）。
+- **数据层**：`TaskEntity`（14 个字段，按交接要求全带）+ `TaskDao`（5 个列表查询 / 搜索 / 软删 / 排序）+ `LwqDatabase`（无 destructive fallback）。`:core:data` 里做 Entity→领域模型映射、`TaskRepository` 接口 + Room 实现、`dueBucket`/`dueLabel` 两个时间语义函数。
+- **排序策略**：`sortOrder` 以 1024 为间隔，拖拽只改被拖那一行（取两邻居中点）；间隙耗尽才整体重排。避免每次拖动重写整表。
+- **UI**：列表（今天/计划/全部/重要/已完成 五个 tab + 搜索 + FAB）、编辑浮层（标题/备注/重要度/截止/时间）、详情页（元信息/完成/编辑/删除确认）、长按拖拽重排、Expanded 双栏。
+- **顺带还的两笔债**：`FeatureEntry` 新增 `immersiveRoutes`，`:app` 不再硬编码二级页名单；`LwqButton` 第一次真正被用上（编辑浮层的保存按钮）。
+
+**产物**
+
+- `core/database/`：`TaskEntity.kt` `TaskDao.kt` `LwqDatabase.kt` `schemas/…/1.json`
+- `core/data/`：`model/Task.kt` `TaskMapping.kt` `TaskRepository.kt`
+- `core/designsystem/components/`：新增 `LwqIcon.kt`（LwqIcon + LwqIconButton）`LwqCheck.kt` `LwqTextField.kt`（含 LwqSearchField）`LwqChips.kt` `LwqDialogSheet.kt` `LwqFab.kt` `LwqEmptyState.kt`；重写 `LwqText.kt`；`LwqTokens` 加 `danger` 色
+- `feature/tasks/`：`TasksFeature.kt`（两个路由）`TaskListViewModel.kt` `TaskListScreen.kt` `TaskList.kt` `TaskEditorSheet.kt` `TaskDetailScreen.kt`
+- `core/feature-api/FeatureEntry.kt`：新增 `immersiveRoutes`
+- 构建：`settings.gradle.kts` 加阿里云镜像、`gradle.properties` 加 HTTP 超时
+
+**怎么验的**（真机 9f0b9bce / Android 17 / MiuiX 深色为主）
+
+1. 新建：FAB → 键盘自动弹出且光标在标题 → 打字 → 保存。无截止任务在「今天」tab 会立即消失，所以新建时按当前 tab 预选截止（今天 tab → 今天）。
+2. 完成：点圆圈 → 行变蓝底白勾 + 删除线 + 变灰 → 移入「已完成」，计数从 1 项归零。
+3. 详情：点行进入 → 底栏隐藏（immersive 生效）→ 状态「已完成」→ 可标记回未完成。
+4. 拖拽：`motionevent DOWN` 长按 800ms 后分步 `MOVE` 下移一行并**按住期间截图**——拖动中已显示交换后的顺序；`UP` 后顺序持久化（Beta 在上、Alpha 在下）。
+5. 搜索：输 `Beta` → 只剩 Task Beta，计数 1 项，清除按钮出现；搜索忽略当前 tab。
+6. 软删：详情 → 垃圾桶 → 确认浮层 → 删除 → 自动返回列表、该项消失、WAL 从 70KB 长到 156KB。
+7. 皮肤：切 Google Material 3 → 列表/搜索/chips/FAB/底栏全部按 M3 配色重绘，无残留。
+8. 双栏：`wm size 3200x2436` 造出 ≥1000dp → Rail + 400dp 列表 + 分隔线 + 右侧空态；点行右侧出详情且无返回按钮。验完 `wm size reset`。
+9. `logcat` 无 FATAL、无 ANR。
+
+**踩到的新坑**
+
+1. **`dl.google.com` 在这台机器的 TLS 握手会被重置**，而 Gradle 遇到挂死的 socket 读**不报错也不超时**：第一次 `:core:database:compileDebugKotlin` 卡在 `Calculating task graph` 整整 15 分钟、daemon 日志一行不涨、缓存目录一个字节不写。取证方式是 `Invoke-WebRequest` 逐个仓库测：`dl.google.com` 直连失败、阿里云镜像 33ms 返回 room 的 POM。改 `settings.gradle.kts` 镜像优先 + `gradle.properties` 两个 20s 超时后，同一条命令 71 秒通过。
+2. **KSP 的版本号在 2.3.0 之后与 Kotlin 解耦**，不再有 `2.4.21-x.y.z`。查 Maven Central 的 metadata 而不是照抄记忆，否则会去找根本不存在的版本。
+3. **拖拽松手不清零顺序**：`onDragEnd` 里先把 `dragOffset` 重置为 0、再拿它算目标位置，结果 `to == from` 恒成立，拖拽永远不重排。必须先存 `val offset = dragOffset` 再清。
+4. **Dialog 自带 dim + 自绘蒙层 = 关闭后主界面闪白约 1 秒**。平台的 dim 由 `FLAG_DIM_BEHIND` 控制、按系统自己的时钟淡出，与我们蒙层的 `reveal` 动画不同步。修法是 `dialogWindow.setDimAmount(0f)`，只留自绘蒙层（`LwqSelectRow` 同样处理）。
+5. **Dialog 窗口持有输入焦点**，sheet 关闭后焦点交给窗口里第一个可聚焦节点——也就是搜索框，于是键盘悬在列表上方不收。只 `clearFocus()` 不够（清完窗口又把焦点还给它），要把焦点显式交回列表根节点（`focusable()` + `FocusRequester.requestFocus()`）。
+6. **`LwqText` 的 `style` 参数原先只在 Material 分支生效**，Miuix 分支直接丢掉了——所以列表标题/副标题的字号层级根本做不出来。改成两皮肤共用 `BasicText` 后排版才真正统一（Miuix `Text` 有十几个内联类打包参数，靠命名参数猜必然编译失败）。
+7. **编辑器浮层在小屏 + 键盘下会溢出**：Column 没有滚动，底部两行 chips 直接被裁。`LwqDialogSheet` 的内容区改可滚动才解决。
+8. **不要把预览图上的目测坐标当成设备坐标**：截图 1120×2436、预览 882×1918，按比例换算后仍然会错——我在键盘弹出/收起两种状态下混用了坐标，把点击打到蒙层上，误以为是"浮层自己被关掉"。正解是 `uiautomator dump` 读真实 `bounds`（实测底栏三个 tab 是 `[164,2184][428,2358]`/`[428,2184][692,2358]`/`[692,2184][956,2358]`）。
+
+**遗留**
+
+- 截止时间只有「今天/明天/后天/无」+「全天/09:00/12:00/18:00/21:00」两排快捷项，没有日历选择器；超出后天的已有日期在编辑时会被显示成"今天"（保存不改则仍用原值，但选择器表达不了）。
+- 球内折射/放大、拖动 fling、玻璃扩到 Attached 底栏 / Dialog / 卡片——第 25 轮起的玻璃善后项，仍未动。
+- 平板 25053RP5CC 依旧未连接，Expanded 双栏只在手机上用 `wm size` 模拟验证过，没有真实平板数据。
+- `LwqTextField` 用的是 `BasicTextField` 的旧重载（新 `TextFieldState` API 更好但迁移面大），编译期有 deprecation 警告。
+- 提醒/重复规则字段（`reminderAt` / `rrule`）已入库但没有任何 UI，属 M3。
+- 软删只做了标记，没有清理任务（`purgeDeletedBefore` 已备好但没人调用）。
+
+---
+
 ## 2026-11-23 · 第 28 轮｜修底栏两处交互 bug
 
 **问题**

@@ -1,0 +1,170 @@
+package com.lwq.baoku.core.data
+
+import com.lwq.baoku.core.database.LwqDatabase
+import com.lwq.baoku.core.database.TaskDao
+import com.lwq.baoku.core.database.TaskEntity
+import com.lwq.baoku.core.data.model.Importance
+import com.lwq.baoku.core.data.model.Task
+import com.lwq.baoku.core.data.model.TaskFilter
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.time.Instant
+import java.time.ZoneId
+
+/**
+ * Everything the task screens are allowed to do to stored data.
+ *
+ * An interface, not a class, so the screens depend on behaviour rather than on Room.
+ */
+interface TaskRepository {
+    fun observe(filter: TaskFilter): Flow<List<Task>>
+    fun observeById(id: Long): Flow<Task?>
+    fun search(query: String): Flow<List<Task>>
+
+    suspend fun create(
+        title: String,
+        notes: String = "",
+        dueAt: Instant? = null,
+        allDay: Boolean = false,
+        importance: Importance = Importance.None,
+    ): Long
+
+    suspend fun update(task: Task)
+    suspend fun setDone(id: Long, done: Boolean)
+    suspend fun delete(id: Long)
+
+    /**
+     * Moves [id] so it sits between [beforeId] and [afterId] (either may be null for
+     * "to the very start/end"). Only the moved row is written unless the gap between
+     * its new neighbours has been exhausted, in which case the list is renormalised.
+     */
+    suspend fun reorder(id: Long, beforeId: Long?, afterId: Long?)
+}
+
+/** Gap between neighbours on insert; leaves room for ~10 midpoint drops before a renormalise. */
+private const val SORT_GAP = 1024L
+
+class RoomTaskRepository(
+    private val dao: TaskDao,
+    private val zone: ZoneId = ZoneId.systemDefault(),
+    private val now: () -> Instant = Instant::now,
+) : TaskRepository {
+
+    override fun observe(filter: TaskFilter): Flow<List<Task>> {
+        val flow = when (filter) {
+            TaskFilter.Today -> {
+                // "Today" is a calendar day in the device zone, not a 24h window from now.
+                val start = now().atZone(zone).toLocalDate().atStartOfDay(zone).toInstant()
+                val end = start.atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant()
+                dao.observeDueBetween(start.toEpochMilli(), end.toEpochMilli())
+            }
+            TaskFilter.Scheduled -> dao.observeScheduled()
+            TaskFilter.All -> dao.observeOpen()
+            TaskFilter.Important -> dao.observeImportant()
+            TaskFilter.Completed -> dao.observeCompleted()
+        }
+        return flow.map { rows -> rows.map(TaskEntity::toDomain) }
+    }
+
+    override fun observeById(id: Long): Flow<Task?> =
+        dao.observeById(id).map { it?.toDomain() }
+
+    override fun search(query: String): Flow<List<Task>> =
+        dao.search(query.trim()).map { rows -> rows.map(TaskEntity::toDomain) }
+
+    override suspend fun create(
+        title: String,
+        notes: String,
+        dueAt: Instant?,
+        allDay: Boolean,
+        importance: Importance,
+    ): Long {
+        val stamp = now().toEpochMilli()
+        val next = (dao.maxSortOrder() ?: 0L) + SORT_GAP
+        return dao.insert(
+            TaskEntity(
+                title = title.trim(),
+                notes = notes,
+                dueAt = dueAt?.toEpochMilli(),
+                allDay = allDay,
+                importance = importance.level,
+                sortOrder = next,
+                createdAt = stamp,
+                updatedAt = stamp,
+            ),
+        )
+    }
+
+    override suspend fun update(task: Task) {
+        dao.update(
+            TaskEntity(
+                id = task.id,
+                title = task.title.trim(),
+                notes = task.notes,
+                dueAt = task.dueAt?.toEpochMilli(),
+                allDay = task.allDay,
+                importance = task.importance.level,
+                reminderAt = task.reminderAt?.toEpochMilli(),
+                rrule = task.rrule,
+                doneAt = task.doneAt?.toEpochMilli(),
+                sortOrder = task.sortOrder,
+                createdAt = task.createdAt.toEpochMilli(),
+                updatedAt = now().toEpochMilli(),
+            ),
+        )
+    }
+
+    override suspend fun setDone(id: Long, done: Boolean) {
+        dao.setDone(id, if (done) now().toEpochMilli() else null, now().toEpochMilli())
+    }
+
+    override suspend fun delete(id: Long) {
+        dao.softDelete(id, now().toEpochMilli())
+    }
+
+    override suspend fun reorder(id: Long, beforeId: Long?, afterId: Long?) {
+        val before = beforeId?.let { dao.sortOrderOf(it) }
+        val after = afterId?.let { dao.sortOrderOf(it) }
+        val stamp = now().toEpochMilli()
+
+        val target: Long? = when {
+            // Dropped at the very top.
+            before == null && after != null -> after - SORT_GAP
+            // Dropped at the very bottom.
+            before != null && after == null -> before + SORT_GAP
+            before != null && after != null -> {
+                // No integer left between the neighbours: rewrite the whole order.
+                if (after - before < 2) return renormalise(id, beforeId, afterId)
+                (before + after) / 2
+            }
+            else -> null
+        }
+        if (target != null) dao.setSortOrder(id, target, stamp)
+    }
+
+    /**
+     * Rewrites sortOrder as a dense 1024-spaced sequence over the current order, then
+     * re-applies the drop. Only reached when repeated midpoint inserts exhaust the gap.
+     */
+    private suspend fun renormalise(id: Long, beforeId: Long?, afterId: Long?) {
+        val ordered = dao.observeOpenSnapshot()
+        val stamp = now().toEpochMilli()
+        ordered.forEachIndexed { index, row ->
+            dao.setSortOrder(row.id, (index + 1) * SORT_GAP, stamp)
+        }
+        // Recompute neighbours against the fresh, evenly spaced orders.
+        val freshBefore = beforeId?.let { dao.sortOrderOf(it) }
+        val freshAfter = afterId?.let { dao.sortOrderOf(it) }
+        val target = when {
+            freshBefore == null && freshAfter != null -> freshAfter - SORT_GAP
+            freshBefore != null && freshAfter == null -> freshBefore + SORT_GAP
+            freshBefore != null && freshAfter != null -> (freshBefore + freshAfter) / 2
+            else -> return
+        }
+        dao.setSortOrder(id, target, stamp)
+    }
+}
+
+/** Convenience for screens: one repository per process, built from the singleton DB. */
+fun taskRepository(context: android.content.Context): TaskRepository =
+    RoomTaskRepository(LwqDatabase.get(context).taskDao())
