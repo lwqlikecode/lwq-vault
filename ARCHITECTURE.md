@@ -413,11 +413,12 @@ LwqNavigationBar · LwqNavigationRail
 4. `featureRegistry` 仍然手写，未接 DI。
 5. `LwqSettingsStore` 是进程级单例 + SharedPreferences，没有 ViewModel 隔离，也尚未与其他设置项统一。`LwqDatabase.get()` 与 `taskRepository(context)` 同样是无 DI 的单例，S6 一起换掉。
 6. **平板尚未验证（按 YG 指示搁置，见 BACKLOG 第 2 节）。** `Expanded` 双栏与 Rail 皮肤切换只在手机上用 `wm size 3200x2436` 造宽屏验过，没有真实平板（25053RP5CC）数据；玻璃在 SDK 36 上是否同样工作也未验证。
-7. **拖拽没有边缘自动滚动。** 拖到列表可视区外不会滚动，所以长列表只能把条目挪到当前屏范围内；行等高 + 中点插入的逻辑本身是对的，缺的是 `LazyListState` 的边缘滚动循环。
-8. **截止时间没有日历选择器。** 只有「今天/明天/后天/无」加「全天/09:00/12:00/18:00/21:00」两排快捷项。落在更远日期的任务在编辑时会被显示成"今天"——不动保存则原值不变，但界面表达不了它。
-9. **双栏模式下删掉被选中的条目**，右侧会停在"这条待办不存在"，不会自动清空选择。
-10. 搜索没有防抖，每次按键都发一次 DAO 查询（条目量小，暂未优化）。
-11. `LwqTextField` 用的是 `BasicTextField` 的旧重载，编译期有 deprecation 警告；迁移到 `TextFieldState` 会牵动编辑器全部状态管理，留到需要 IME 组合输入优化时再做。
+7. ~~拖拽没有边缘自动滚动~~ —— 第 41 轮已修：`TaskListContent` 里的帧循环，手指进到离视口上下缘 72dp 内就滚，速度线性加速到 14dp/帧。**要点是把滚动量反向补偿到 `dragOffset`**（落点由它算出），并自己累加手指位置而不是读 `change.position`（被拖行带着 `translationY`，节点内坐标不是视觉位置）。
+8. ~~截止时间没有日历选择器~~ —— 第 41 轮已修：`LwqMonthGrid`（可内联的月历）+ `LwqDatePickerSheet`（加 Dialog 外壳）。顺带拆掉了"远期日期显示成今天"的根因：状态从 `DueChoice` 四值枚举改成 `dueDate: LocalDate?`，快捷 chip 只是给它赋值，远期日期在 chips 里多一个只读项、摘要行如实显示。
+9. ~~双栏模式下删掉被选中的条目，右侧停在"这条待办不存在"~~ —— 第 41 轮已修：`TaskDetailContent` 新增 `onDeleted`，两栏传 `{ selectedId = null }`，单栏回落到 `onBack`。
+10. ~~搜索没有防抖~~ —— 第 41 轮已加 220ms（清空时不等待）。**没有量化证据**：adb 的定时精度与截图延迟分辨不出 220ms 的差别。
+11. **键盘弹出时，`LwqDialogSheet` 内部的所有点击都会失效。** 第 41 轮实测：编辑器里输入标题后（键盘在屏），点「保存」两次无反应、点「无截止」chip 也无反应；按一次 BACK 收起键盘后同样的按钮立刻生效。dump 报的 bounds 与点击坐标一致，所以不是坐标问题——是 Compose Dialog 在 IME 弹出后触摸区域与绘制不同步。**用户影响**：输入完标题想直接点保存，点不动。候选修法：`DialogProperties(decorFitsSystemWindows = false)` 配合显式 offset，替掉现在的 `imePadding()`。
+12. `LwqTextField` 用的是 `BasicTextField` 的旧重载，编译期有 deprecation 警告；迁移到 `TextFieldState` 会牵动编辑器全部状态管理，留到需要 IME 组合输入优化时再做。
 
 ## 5. 构建
 

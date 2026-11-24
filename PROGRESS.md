@@ -5,6 +5,51 @@
 
 ---
 
+## 2026-11-24 · 第 41 轮｜M2 收尾四项：边缘滚动、日期选择器、双栏清选择、搜索防抖
+
+ARCHITECTURE 缺陷清单里挂着的 7–10 条，一次做完，真机逐条验过。
+
+**做了什么**
+
+1. **拖拽边缘自动滚动**（缺陷 7）。`TaskListContent` 里加 `rememberLazyListState` 与一个帧循环：手指进到离视口上下缘 72dp 以内就开始滚，速度从边缘处的 0 线性升到 14dp/帧。
+   关键不是"能不能滚"，是**滚动必须反向补偿到 `dragOffset`**：落点由 `dragOffset / rowHeight` 算出，如果列表滚了而偏移没跟着减，被拖的行会从手指下面跑掉，落点落在用户从没指过的地方。`scrollBy` 返回实际滚动量，到头时返回 0，所以不会累积漂移。
+   另一个坑：手指位置**不能用 `change.position`**——被拖的行带着 `translationY`，节点内的坐标不是视觉位置。改成从 `layoutInfo` 取行顶 + 自己累加拖拽增量。
+2. **截止日期选择器**（缺陷 8）。新增 `components/LwqDatePickerSheet.kt`，拆成两层：`LwqMonthGrid`（纯月历，周一起始，今天描边、选中填充）与 `LwqDatePickerSheet`（加 Dialog 外壳，给将来别处的调用方）。
+   任务编辑器用**内联**的网格而不是嵌套 Dialog——外层已经是 Dialog，再套一个就是两个窗口叠着、外层还握着输入焦点，正是"键盘悬在已关闭浮层上"那类问题的配方。
+   同一次改动把缺陷 8 的根因也拆了：原来 `DueChoice` 只有 无/今天/明天/后天 四个值，**更远的日期被映射成"今天"显示**，保存时会把它改写成今天。现在状态就是 `dueDate: LocalDate?`，快捷 chip 只是给它赋值；选中的日期不在三个预设里时，chips 里会多出一个只读的"11月28日"，摘要行也如实显示。
+3. **双栏删掉选中项后清空右侧**（缺陷 9）。`TaskDetailContent` 新增 `onDeleted`，两栏模式传 `{ selectedId = null }`，单栏模式回落到 `onBack`（pop 掉详情页）。之前删除后右侧继续观察一个已经不存在的行，最后停在"这条待办不存在"——一次完全正常的操作却给出错误文案。
+4. **搜索防抖**（缺陷 10）。`_query` 保持即时（输入框不能卡），另开一条 `debouncedQuery = _query.debounce { if (blank) 0 else 220ms }.distinctUntilChanged()` 供 DAO 使用。清空搜索框不等待——用户按了清除就该立刻看到完整列表。
+
+**产物**
+
+- `core/designsystem/.../components/LwqDatePickerSheet.kt`（新）
+- `feature/tasks/.../TaskList.kt`：`rememberLazyListState`、`dragPointerY`、边缘滚动帧循环、两个常量
+- `feature/tasks/.../TaskEditorSheet.kt`：`DueChoice` → `dueDate: LocalDate?`、内联月历、chips 与摘要重做
+- `feature/tasks/.../TaskDetailScreen.kt` / `TaskListScreen.kt`：`onDeleted`
+- `feature/tasks/.../TaskListViewModel.kt`：`debouncedQuery`
+
+**怎么验的**（真机 9f0b9bce）
+
+1. **边缘滚动**：`wm size 1120x1200` 让 4 条任务可滚。长按第一条拖到列表下缘并停住，反复补 MOVE 保持触摸活跃——截图里 `Task Alpha` 升到顶部、`Task Omega` 跟着手指到了底栏下方，松手后顺序没有变化（说明是滚动而非重排）。
+2. **日期选择器**：点「选择日期」→ 月历渲染（`2026 年 11 月`、一~日、1–30 格）；点 28 号 → 日历收起、摘要变 `11月28日 · 全天`、chips 里**多出「11月28日」这一项**；保存后切到「计划」tab，列表显示 **`4天后`** —— 日期真的落库了，不再是"显示成今天"。
+3. **双栏清选择**：`wm size 3200x2436` 选中 `Task Delta`，右侧显示详情；删除并确认后右侧变回 **「选一条待办 / 右侧会显示它的详情」**，列表从 5 项变 4 项。
+4. **防抖**：实现完成，但**没有做行为量化**——adb 的定时精度（每条命令几十毫秒）+ 截图延迟分辨不出 220ms 的差别，而 `dumpsys gfxinfo` 在这台 ROM 上本来就没数据。只能从代码路径保证：`stateIn` 之前多了一道 220ms 的 debounce，输入框读的仍是未防抖的 `query`。
+5. 复原：`wm size reset`、无崩溃。
+
+**踩到的一个既有缺陷（不是本轮引入，但必须记下来）**
+
+**键盘弹出时，`LwqDialogSheet` 内部的所有点击都会失效**。实测：编辑器里输入标题后（键盘在屏），点「保存」两次无反应、点「无截止」chip 也无反应；按一次 BACK 收起键盘后，同样的按钮立刻生效。dump 报的 bounds 与点击坐标一致，所以不是坐标问题——是 Compose Dialog 在 IME 弹出后触摸区域与绘制不同步。
+
+对用户的实际影响：输入完标题想直接点保存，点不动。第 29 轮验收新建流程时没撞上，大概因为当时先收了键盘。已写进 ARCHITECTURE 缺陷清单，修法要等有空单独研究（候选：`DialogProperties(decorFitsSystemWindows = false)` + 不用 `imePadding` 而用显式 offset）。
+
+**遗留**
+
+- 搜索防抖没有量化证据（见上）。
+- 键盘遮挡期点击失效（见上）。
+- 设备上现在有两条本轮造的测试任务（`FarDate`、`Distant`），并且 `Task Delta` 被当作删除验证的对象删掉了。
+
+---
+
 ## 2026-11-24 · 第 40 轮｜工具箱容器落地：主栏四项、网格、日历双入口
 
 按 BACKLOG 第 5 节开工。顺序照那一节写的走：先解决底栏宽度，再加契约与容器，最后把日历搬进去。三项都完成，真机验过。

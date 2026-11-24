@@ -21,6 +21,7 @@ import com.lwq.baoku.core.data.model.Task
 import com.lwq.baoku.core.designsystem.components.LwqButton
 import com.lwq.baoku.core.designsystem.components.LwqChips
 import com.lwq.baoku.core.designsystem.components.LwqDialogSheet
+import com.lwq.baoku.core.designsystem.components.LwqMonthGrid
 import com.lwq.baoku.core.designsystem.components.LwqSheetHeader
 import com.lwq.baoku.core.designsystem.components.LwqSheetPosition
 import com.lwq.baoku.core.designsystem.components.LwqText
@@ -39,7 +40,11 @@ internal data class TaskDraft(
     val importance: Importance,
 )
 
-private enum class DueChoice(val label: String) { None("无截止"), Today("今天"), Tomorrow("明天"), DayAfter("后天") }
+/**
+ * Quick date presets. They set [dueDate] like any other pick — they are shortcuts, not a
+ * closed vocabulary.
+ */
+private enum class DueQuick(val days: Long) { Today(0), Tomorrow(1), DayAfter(2) }
 
 /** Hours offered for a timed task; `null` means "all day", which stores no clock time. */
 private val HourChoices: List<Int?> = listOf(null, 9, 12, 18, 21)
@@ -70,18 +75,14 @@ internal fun TaskEditorSheet(
     val zone = remember { ZoneId.systemDefault() }
     val today = remember { LocalDate.now(zone) }
 
-    val initialChoice = remember(initial, defaultDueToday) {
-        val due = initial?.dueAt?.atZone(zone)?.toLocalDate()
+    val initialDue = remember(initial, defaultDueToday, today) {
         when {
-            initial == null -> if (defaultDueToday) DueChoice.Today else DueChoice.None
-            due == null -> DueChoice.None
-            due == today -> DueChoice.Today
-            due == today.plusDays(1) -> DueChoice.Tomorrow
-            due == today.plusDays(2) -> DueChoice.DayAfter
-            // A due date further out is shown as today for editing purposes; the chip
-            // set is deliberately short and the real date is preserved on save unless
-            // the user picks another one.
-            else -> DueChoice.Today
+            // Editing keeps the real date, however far out it is. The old chip vocabulary
+            // forced anything past 后天 to display as 今天, which showed the wrong day and
+            // silently rewrote it on save.
+            initial != null -> initial.dueAt?.atZone(zone)?.toLocalDate()
+            defaultDueToday -> today
+            else -> null
         }
     }
     val initialHour = remember(initial) {
@@ -93,10 +94,25 @@ internal fun TaskEditorSheet(
     var importance by remember(initial) {
         mutableIntStateOf((initial?.importance ?: Importance.None).level)
     }
-    var dueChoice by remember(initial) { mutableStateOf(initialChoice) }
+    var dueDate by remember(initial) { mutableStateOf(initialDue) }
     var hour by remember(initial) { mutableStateOf(initialHour) }
+    var pickerOpen by remember(initial) { mutableStateOf(false) }
 
-    val choices = DueChoice.entries
+    // 无截止 · 今天 · 明天 · 后天 ·（若选中的是更远的日期）它自己。
+    // The extra chip is read-only in effect — it exists so the interface can state the truth
+    // about a date the presets cannot name.
+    val quickDates = remember(today) { DueQuick.entries.map { today.plusDays(it.days) } }
+    val extraDate = dueDate?.takeIf { it !in quickDates }
+    val dueLabels = buildList {
+        add("无截止")
+        quickDates.forEach { add(shortDateLabel(it, today)) }
+        if (extraDate != null) add(shortDateLabel(extraDate, today))
+    }
+    val dueIndex = when {
+        dueDate == null -> 0
+        extraDate != null -> quickDates.size + 1
+        else -> quickDates.indexOf(dueDate) + 1
+    }
 
     LwqDialogSheet(
         onDismiss = onDismiss,
@@ -111,8 +127,8 @@ internal fun TaskEditorSheet(
                             TaskDraft(
                                 title = title,
                                 notes = notes,
-                                dueAt = resolveDue(dueChoice, hour, today, zone),
-                                allDay = hour == null || dueChoice == DueChoice.None,
+                                dueAt = resolveDue(dueDate, hour, zone),
+                                allDay = hour == null || dueDate == null,
                                 importance = Importance.fromLevel(importance),
                             ),
                         )
@@ -153,15 +169,44 @@ internal fun TaskEditorSheet(
         )
 
         Spacer(Modifier.height(18.dp))
-        LwqText("截止", fontSize = 12.sp, color = tokens.colors.textSecondary)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            LwqText("截止", fontSize = 12.sp, color = tokens.colors.textSecondary)
+            Spacer(Modifier.weight(1f))
+            LwqText(
+                text = dueSummary(dueDate, hour),
+                fontSize = 12.sp,
+                color = if (dueDate == null) tokens.colors.textSecondary else tokens.colors.primary,
+            )
+        }
         Spacer(Modifier.height(8.dp))
         LwqChips(
-            labels = choices.map { it.label },
-            selectedIndex = choices.indexOf(dueChoice),
-            onSelect = { dueChoice = choices[it] },
+            labels = dueLabels,
+            selectedIndex = dueIndex,
+            onSelect = { index ->
+                dueDate = when (index) {
+                    0 -> null
+                    in 1..quickDates.size -> quickDates[index - 1]
+                    else -> extraDate
+                }
+            },
         )
+        Spacer(Modifier.height(10.dp))
+        LwqButton(
+            onClick = { pickerOpen = !pickerOpen },
+            label = if (pickerOpen) "收起日历" else "选择日期",
+        )
+        if (pickerOpen) {
+            Spacer(Modifier.height(10.dp))
+            LwqMonthGrid(
+                selected = dueDate,
+                onSelect = { date ->
+                    dueDate = date
+                    pickerOpen = false
+                },
+            )
+        }
 
-        if (dueChoice != DueChoice.None) {
+        if (dueDate != null) {
             Spacer(Modifier.height(10.dp))
             LwqChips(
                 labels = HourChoices.map { hourLabel(it) },
@@ -193,19 +238,28 @@ private fun importanceLabel(importance: Importance): String = when (importance) 
     Importance.High -> "高"
 }
 
-private fun resolveDue(choice: DueChoice, hour: Int?, today: LocalDate, zone: ZoneId): Instant? {
-    if (choice == DueChoice.None) return null
-    val day = when (choice) {
-        DueChoice.Today -> today
-        DueChoice.Tomorrow -> today.plusDays(1)
-        DueChoice.DayAfter -> today.plusDays(2)
-        DueChoice.None -> return null
-    }
-    // All-day tasks are anchored at midnight; a timed one keeps the chosen hour. Both
-    // are stored as instants so the DAO can range-query without knowing about zones.
+private fun resolveDue(date: LocalDate?, hour: Int?, zone: ZoneId): Instant? {
+    if (date == null) return null
+    // All-day tasks are anchored at midnight; a timed one keeps the chosen hour. Both are
+    // stored as instants so the DAO can range-query without knowing about zones.
     return if (hour == null) {
-        day.atStartOfDay(zone).toInstant()
+        date.atStartOfDay(zone).toInstant()
     } else {
-        day.atTime(hour, 0).atZone(zone).toInstant()
+        date.atTime(hour, 0).atZone(zone).toInstant()
     }
+}
+
+/** 今天 / 明天 / 后天 when the date is one of them, otherwise the literal month and day. */
+private fun shortDateLabel(date: LocalDate, today: LocalDate): String = when (date) {
+    today -> "今天"
+    today.plusDays(1) -> "明天"
+    today.plusDays(2) -> "后天"
+    else -> "%d月%d日".format(date.monthValue, date.dayOfMonth)
+}
+
+/** The resolved due date as one line above the chips, so a far-off date is never a mystery. */
+private fun dueSummary(date: LocalDate?, hour: Int?): String = when {
+    date == null -> "无"
+    hour == null -> "%d月%d日 · 全天".format(date.monthValue, date.dayOfMonth)
+    else -> "%d月%d日 %02d:00".format(date.monthValue, date.dayOfMonth, hour)
 }

@@ -67,6 +67,15 @@ fun TaskDetailScreen(
 internal fun TaskDetailContent(
     taskId: Long,
     onBack: (() -> Unit)?,
+    /**
+     * Called after this task is deleted.
+     *
+     * Two-pane mode passes this to clear the selection; without it the right pane keeps
+     * observing a row that no longer exists and settles on "这条待办不存在" — an error message
+     * for a completely intentional action. Single-pane mode leaves it null and falls back to
+     * [onBack], which pops the destination.
+     */
+    onDeleted: (() -> Unit)? = null,
 ) {
     val tokens = LocalLwqTokens.current
     val context = LocalContext.current
@@ -221,7 +230,7 @@ internal fun TaskDetailContent(
                             confirmingDelete = false
                             scope.launch {
                                 repo.delete(current.id)
-                                onBack?.invoke()
+                                (onDeleted ?: onBack)?.invoke()
                             }
                         },
                         label = "删除",

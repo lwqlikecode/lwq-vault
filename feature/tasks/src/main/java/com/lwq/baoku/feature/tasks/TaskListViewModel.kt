@@ -11,14 +11,21 @@ import com.lwq.baoku.core.data.model.Task
 import com.lwq.baoku.core.data.model.TaskFilter
 import com.lwq.baoku.core.data.taskRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Instant
+
+/** How long typing must pause before the database is asked again. */
+private const val SearchDebounceMillis = 220L
 
 /**
  * State holder for the task list.
@@ -28,7 +35,7 @@ import java.time.Instant
  * path that can disagree with itself. `WhileSubscribed(5_000)` keeps the query alive
  * across a configuration change but drops it when the screen is really gone.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class TaskListViewModel(private val repo: TaskRepository) : ViewModel() {
 
     private val _filter = MutableStateFlow(TaskFilter.Today)
@@ -37,8 +44,19 @@ class TaskListViewModel(private val repo: TaskRepository) : ViewModel() {
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query
 
+    /**
+     * What the DAO actually queries on.
+     *
+     * The text field keeps its own immediate copy ([query]) so typing never lags; only the
+     * database call waits. Clearing the box skips the wait — the user pressed "clear" and
+     * expects the full list back at once, not 220ms later.
+     */
+    private val debouncedQuery: Flow<String> = _query
+        .debounce { if (it.isBlank()) 0L else SearchDebounceMillis }
+        .distinctUntilChanged()
+
     val tasks: StateFlow<List<Task>> =
-        combine(_filter, _query) { filter, query -> filter to query }
+        combine(_filter, debouncedQuery) { filter, query -> filter to query }
             .flatMapLatest { (filter, query) ->
                 // An active search ignores the tab: the user typing a word wants that
                 // word's results, not "that word within 今天".

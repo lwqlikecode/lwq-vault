@@ -125,7 +125,11 @@ fun TasksScreen(
                     } else {
                         // No back affordance: in two-pane mode the detail is not a
                         // navigation destination, it is the other half of this screen.
-                        TaskDetailContent(taskId = id, onBack = null)
+                        TaskDetailContent(
+                            taskId = id,
+                            onBack = null,
+                            onDeleted = { selectedId = null },
+                        )
                     }
                 }
             }
