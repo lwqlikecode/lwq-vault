@@ -303,7 +303,7 @@ LwqNavigationBar · LwqNavigationRail
 ## 5. 当前已知缺陷
 
 1. ~~状态栏图标颜色与浅色背景冲突~~ —— S4 已修：`ApplySystemBarAppearance` 用 `tokens.colors.isLight` 设置 `isAppearanceLightStatusBars/NavigationBars`。
-2. 液态玻璃只接了悬浮底栏。`Attached` 底栏 / Dialog 浮层 / 卡片都没接；API 26–32 的降级只有代码兜底、无对应设备可验；模糊开启时每帧录制整个内容层，滚动流畅度未量化。球内折射/放大做不到（0.9.4 不提供），拖动也没有 fling 惯性。
+2. 液态玻璃只接了悬浮底栏。`Attached` 底栏 / Dialog 浮层 / 卡片都没接；API 26–32 的降级只有代码兜底、无对应设备可验；模糊开启时每帧录制整个内容层，滚动流畅度未量化。**球内折射/放大是"未实现"而不是"做不到"**——第 31 轮取证更正：`BackdropEffectScope.runtimeShaderEffect(key, shader, uniform, configure)` 允许把自研 AGSL 注入 backdrop（同包还有 `colorControls` / `blur` / `progressiveBlur` / `noiseDither` / `effect(RenderEffect)`）。之所以此前记成"库不提供"，是把"没有现成透镜效果"误当成"不允许自定义效果"。实现方案、算法与坑见 BACKLOG 第 4 节。拖动同样没有 fling 惯性。
 3. ~~`LwqButton` 建而未用~~ —— 第 29 轮起用于编辑浮层的保存按钮与详情页操作。
 4. `featureRegistry` 仍然手写，未接 DI。
 5. `LwqSettingsStore` 是进程级单例 + SharedPreferences，没有 ViewModel 隔离，也尚未与其他设置项统一。`LwqDatabase.get()` 与 `taskRepository(context)` 同样是无 DI 的单例，S6 一起换掉。

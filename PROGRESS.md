@@ -5,6 +5,40 @@
 
 ---
 
+## 2026-11-24 · 第 31 轮｜把液态玻璃的实现写进清单（未开工）+ 更正一条错误结论
+
+YG 明确"先不做"，只要求进清单。所以本轮**没有写任何功能代码**，产出是一份能直接开工的方案 + 一处必须纠正的判断。
+
+**做了什么**
+
+1. 读 `InstallerX-Revived-液态玻璃实现分析.md`（4 文件 440 行的自研实现，Apache 2.0，改编自 Kyant0/AndroidLiquidGlass），把算法、参数、坑提炼进 `BACKLOG.md` 第 4 节。
+2. **取证并更正了一条错误结论**。`ARCHITECTURE.md` 缺陷清单此前写"球内折射/放大做不到，`miuix-blur` 不提供"。用 `javap` 拆 `miuix-blur:0.9.4` 的 aar 后确认：`BackdropEffectScopeKt` 里有
+
+   ```kotlin
+   fun BackdropEffectScope.runtimeShaderEffect(key, shaderString, uniformShaderName, configure)
+   ```
+
+   backdrop 会被绑成 `uniform shader content`，**自研 AGSL 可以直接注入**。同包还有 `colorControls()` / `blur()` / `progressiveBlur()` / `noiseDither()` / `effect(RenderEffect)`，以及 `RuntimeShaderCache.obtainRuntimeShader()`。
+
+   结论：这是"未实现"，不是"做不到"。当初的判断把"库没有现成透镜效果"错当成了"库不允许自定义效果"——这个区别很关键，否则这条需求会被永久错误地判死。
+
+**产物**
+
+- `BACKLOG.md` 第 4 节重写：能力更正、参考实现清单、7 条算法要点、落地接线点（`LwqLens.kt` + `lwqGlassSurface` 的可选 effects + 球的 `pressProgress`）、5 条已知坑、验收标准、成本估计
+- `ARCHITECTURE.md` 缺陷 2 改成"未实现"，并指向 BACKLOG
+
+**怎么验的**
+
+- `javap -classpath classes.jar top.yukonga.miuix.kmp.blur.BackdropEffectScopeKt` 的原始输出里有 `runtimeShaderEffect(BackdropEffectScope, String, String, String, Function1<RuntimeShader, Unit>)` —— 这是"能做"的唯一证据，不是从文档抄的结论。
+- 本轮无功能改动，未构建、未装机。
+
+**遗留**
+
+- 实现本身按 YG 的意思押后，条目在 BACKLOG 第 4 节，验收标准已写死在那一节。
+- `PROGRESS.md` 第 29 轮遗留段里"球内折射/放大做不到（0.9.4 不提供）"是按当时的认知写的，作为日志保留不改；以本轮与 ARCHITECTURE 的结论为准。
+
+---
+
 ## 2026-11-24 · 第 30 轮｜网络镜像收尾、平板搁置、待办导入导出
 
 YG 给了三条：往清单里加「网络拉取走国内可用源」「平板验证暂停」「待办加导入导出」。第一条先勘察了每一层下载通道，第三条做完了。

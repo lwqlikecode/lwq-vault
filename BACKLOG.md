@@ -81,10 +81,76 @@
 
 ---
 
-## 4. 液态玻璃善后（优先级待定）
+## 4. 液态玻璃的实现（自研 AGSL 折射）—— **未开始，参考材料已备**
 
-- [ ] 球内折射/放大——`miuix-blur` 0.9.4 不提供，要做得自研 RenderEffect，收益与成本都不明确。
-- [ ] 拖动 fling 惯性——松手只有 `animateTo` 吸附，没有速度延续。
+**为什么做**：现在的玻璃完全由 `miuix-blur` 黑盒决定——采样、模糊、染色都是库的参数，我们只能调 tint 和描边。想要但拿不到的质感有四件：球内的折射/放大、按下去时透镜鼓胀、快速拖动时的速度拉伸、跟重力走的边缘高光。
+
+**能力更正（重要，先看这条）**
+
+此前 `ARCHITECTURE.md` 缺陷清单里写"球内折射/放大概念做不到，库不提供"。**这个结论是错的**，第 31 轮用 `javap` 拆 `miuix-blur:0.9.4` 取证后更正：
+
+```kotlin
+// top.yukonga.miuix.kmp.blur.BackdropEffectScopeKt
+fun BackdropEffectScope.runtimeShaderEffect(
+    key: String,
+    shaderString: String,
+    uniformShaderName: String,
+    configure: RuntimeShader.() -> Unit,
+)
+```
+
+已被录进 `GraphicsLayer` 的 backdrop 会绑定成 `uniform shader content`，也就是说**可以直接往玻璃里注入自研 AGSL**。同一个包里还有 `colorControls()`（对比度/饱和度，即参考实现里的 vibrancy）、`blur()`、`progressiveBlur()`、`noiseDither()`、`effect(RenderEffect)`。还有 `RuntimeShaderCache.obtainRuntimeShader(name, source)`。
+
+结论：**缺的不是能力，是实现。** 之前"做不到"的判断把"库没有现成透镜效果"误当成"库不允许写自定义效果"。
+
+**参考实现**
+
+InstallerX-Revived 的 `ui/library/liquid/`（Apache 2.0，改编自 [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)），4 个文件约 440 行：
+
+| 文件 | 行数 | 作用 |
+|---|---|---|
+| `Lens.kt` | 226 | 圆角矩形折射透镜 shader（含 7 采样色散），核心 |
+| `InnerShadow.kt` | 154 | 内阴影（离屏合成） |
+| `CombinedBackdrop.kt` | 43 | 把两个 backdrop 串成一个采样源 |
+| `Vibrancy.kt` | 18 | 饱和度增强（contrast 1.0 / saturation 1.5） |
+
+**算法要点（照这个写就够了）**
+
+1. **圆角矩形 SDF**：`sd = length(max(abs(p) - (half - r), 0)) - r`，内负外正边界为 0。四角不同半径按象限选。
+2. **只有边缘带折射**：`-sd >= refractionHeight` 的像素**原样输出**（省算力，也是静止时几乎零成本的原因）。
+3. **圆弧剖面**：`circleMap(x) = 1 - sqrt(1 - x²)`，带内最外沿位移最大、向内衰减到 0。
+4. **方向取 SDF 梯度**（边缘法线），所以是把背景往里"吸"。
+5. **`depthEffect`**：梯度再叠一个从中心向外的径向分量，折射才像凸透镜而不是斜切。
+6. **色散 = 7 次采样**（红/橙/黄/绿/青/蓝/紫）＋ 通道权重表；强度正比于 `x*y`，所以彩虹只出现在四个角、沿中轴线衰减为 0。这是全套里最贵的一步，**只在按压态启用**。
+7. **参数乘以按压进度**：静止时 `refractionHeight = 0`，`lens()` 直接 return，shader 根本不跑。
+
+**落到本项目**
+
+- 新文件 `core/designsystem/.../glass/LwqLens.kt`：`BackdropEffectScope.lwqLens(refractionHeight, refractionAmount, depthEffect, chromaticAberration)` + 两段 AGSL 字符串（带/不带色散）。
+- 接线点：`Modifier.lwqGlassSurface` 里现在固定调用库的模糊效果，改成接受一个可选的 effects lambda；球的路径传 `lwqLens(...)`，胶囊仍走原样。
+- 按压进度：`LwqFloatingNavBar` 的球现在只有拖动状态，需要引入 `pressProgress`（`Animatable` 0→1），静止时保持 0 以保证不跑 shader。
+- 速度拉伸：拖动速度已有（`detectHorizontalDragGestures` 可算），按参考实现 `scaleX /= 1 - v*0.75`、`scaleY *= 1 - v*0.25`。
+- 重力高光：`miuix-blur:0.9.4` 自带 `sensor/DeviceTilt` + `highlight/GlassStroke*`（这正是当初不肯升 0.9.5-beta 的原因），接上即可，不用自己读传感器。
+
+**已知坑（都来自参考实现与我们的实测）**
+
+- `padding` 必须 ≥ `refractionAmount`，否则边缘会采到图层外的透明像素，出现一圈黑边。
+- 所有尺寸 uniform 都要除以 `downscaleFactor`，否则降采样一档折射半径就翻倍。
+- 形状必须是 `CornerBasedShape` 才拿得到四角半径；我们的胶囊和球都是 `RoundedCornerShape`，满足。
+- backdrop 的采样坐标是**屏幕空间**，浮层自身动画时要靠库反推 transform——这点 0.9.4 已经处理，不要自己再算一遍。
+- 色散 7 次 `content.eval` 只在按压态开，别给胶囊底座也开。
+
+**验收标准**
+
+按压球时背景被"吸"进球里、松开回弹自然；`animator_duration_scale=10` 抓中间帧能看出折射带；玻璃关闭 / M3 皮肤 / API<33 三条降级路径仍退回纯色（`isRuntimeShaderSupported()` 守卫）；连续拖动 30 次无掉帧报告、无 `logcat` 报错。
+
+**成本与风险**
+
+~250 行新代码 + AGSL 调试（shader 编译错误只在运行期暴露，`RuntimeShader` 抛的异常不走编译期）。主要风险是 GPU 开销与低端机表现，所以必须保留现有的"启用模糊"总开关作为逃生门。
+
+**其它玻璃善后（与前四项独立）**
+
+- [ ] 拖动 fling 惯性——松手目前只有 `animateTo` 吸附，没有速度延续。
 - [ ] 玻璃扩到 `Attached` 底栏 / Dialog 浮层 / 卡片。
 
 ---
