@@ -177,15 +177,15 @@ InstallerX-Revived 的 `ui/library/liquid/`（Apache 2.0，改编自 [Kyant0/And
 
 - [x] ~~胶囊本身还没挂 lens~~ —— **第 35 轮已挂**：常驻 `CapsuleLens`（band 12dp / amount 10dp / `depthEffect=false` / 无色散）。参考实现的 24dp 不能用在这里：胶囊只有 58dp 高，上下各一条 24dp 的带会把中间压成 10dp 平地，正是要避免的"波浪"。深色裁剪放大能看到右端圆角处的内容柔化，但低对比背景下肉眼几乎不可见——**胶囊这一项还缺一次"真实内容压住底栏"场景的复核**。
 - [x] ~~色散是否值得 7 次采样~~ —— **第 36 轮实测结案：不值得，已关**。同手势同位置，`chromaticAberration` 0.5 vs 0 逐像素对比：平均差 0.07/255、最大 8.7、9900 个采样点里只有 3 个超过阈值 6。原因是结构性的：强度正比于 `x*y`，峰值在四角，而四角正是折射位移最大的地方（split 落在已糊的像素上），白底上 7 个 tap 读回同一个白。能力保留在 `LwqLensSpec` 与 shader 里，默认 0。
-- [ ] 速度拉伸（`scaleX /= 1 - v*0.75`）目前只有位移拉伸（`stretch`），没有按速度做横向拉长/纵向压扁。
-- [ ] 重力感应边缘高光：0.9.4 自带 `sensor/DeviceTilt` + `highlight/GlassStroke*`，还没接。
+- [x] ~~速度拉伸目前只有位移拉伸~~ —— **第 37 轮改成按速度**：`uptimeMillis` 算真实 px/s，6 格/秒为满量程，`scaleX = 1 + 0.35×s`、`scaleY = 1 - 0.15×s`。实测快速甩 275px 宽（基线 204），慢速拖仍近正圆。
+- [ ] 重力感应边缘高光：**卡在验证上，不是实现上**。`miuix-blur:0.9.4` 只暴露 `rememberTiltLight()`，它内部 `rememberDeviceTilt()` 订阅真实重力传感器；`LightSource` 的构造是私有的（只有 `copy` 公开），**没有可注入 `DeviceTilt` 的入口**。倾斜时光斑动不动，只能靠物理晃动设备判断，自动化验证做不到。要做的话：先接上，再由人工晃动确认一次，并把"未自动验证"写进当轮日志。
 - [x] ~~**InnerShadow（内阴影）没移植**~~ —— **第 36 轮已搬**：`glass/LwqInnerShadow.kt`（`Modifier.lwqInnerShadow(shape) { shadow }`，offscreen layer + `BlendMode.Clear` 挖内圈）。关键结论：**offset 必须与 sheen 反向**。第一版照上游默认写 `(0, +5dp)`（暗带在顶缘），实测顶缘内侧只从 `#64` 掉到 `#58`——因为胶囊 sheen 就在顶部，两者抵消。改成 `-6dp` 让暗带落底缘，球与胶囊的立体感才出来。
 - [x] ~~**Vibrancy（饱和度）没接**~~ —— **第 36 轮已接**：`lwqGlassSurface` 新增 `saturation` 参数（默认 1.5，`1f` 关闭），走库的 `colorControls(brightness, contrast, saturation)`，位置在 `blur` 之后、`lens` 之前。理由：模糊是低通，天然把颜色拉向邻域均值，不提回来就像透过雾。
 
 **其它玻璃善后（与前四项独立）**
 
 - [ ] **胶囊常驻 lens + 内阴影的帧耗时没量测**：胶囊每帧跑折射 shader（264×58dp），内阴影每帧还要录一个 offscreen layer 再模糊一次。**第 36 轮试过 `dumpsys gfxinfo`，这条路在这台设备上不通**：滚动设置页与拖动球两种负载下都是 `Total frames rendered: 0`，`framestats` 表头后没有任何一行。下次改用 Perfetto（`perfetto -c category=gfx` + `gfxinfo` 或 `SurfaceFlinger --latency`），或者干脆在低端机上体感对比。**没有数字就不要写数字。**
-- [ ] 拖动 fling 惯性——松手目前只有 `animateTo` 吸附，没有速度延续。
+- [x] ~~拖动 fling 惯性~~ —— **第 37 轮已做**：松手速度 ≥1.5 格/秒时先 `animateDecay(frictionMultiplier = 4f)` 滑行，clamp 回边界再吸附。注意**速度单位是"格/秒"**，摩擦系数必须按这个量纲定；照搬列表滚动的像素手感会让球滑好几秒。另：`splineBasedDecay` 在当前 BOM 的 animation-core 里解析不到，用的是 `exponentialDecay`。
 - [ ] 玻璃扩到 `Attached` 底栏 / Dialog 浮层 / 卡片。
 
 ---

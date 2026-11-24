@@ -3,6 +3,7 @@ package com.lwq.baoku.core.designsystem.navigation
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -28,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -95,6 +97,24 @@ private val NavLabelSize = 10.sp
 private val BallBlurRadius = 12.dp
 
 /**
+ * Release speed, in tabs per second, above which the bead keeps travelling on its own.
+ *
+ * Below this the drag is a deliberate placement — the user stopped where they meant to, and
+ * adding momentum would drag the bead somewhere they did not ask for. 1.5 tabs/s is about a
+ * fifth of a screen width per second: clearly a flick, not a nudge.
+ */
+private const val FlingThresholdTabsPerSecond = 1.5f
+
+/**
+ * Speed (tabs per second) at which the bead reaches full stretch.
+ *
+ * Calibrated so an ordinary drag saturates it: a finger crossing a tab in ~170ms is 6 tabs/s,
+ * which is already typical rather than exceptional. The point is to make the stretch readable
+ * at normal speed, not to reward only violent flicks.
+ */
+private const val FullStretchTabsPerSecond = 6f
+
+/**
  * Floating navigation for the MIUIX skin: a glass capsule with a liquid highlight ball that
  * follows the finger and snaps to the nearest tab.
  *
@@ -132,6 +152,10 @@ internal fun MiuixFloatingNavBar(
     // skipped onSelect entirely - the ball moved and the page did not.
     val latestCurrentId by rememberUpdatedState(currentId)
     val latestOnSelect by rememberUpdatedState(onSelect)
+    // Same trap as `currentId`: the gesture block is keyed on `items.size`, so a list whose
+    // contents change without changing length would be read from the moment the block was
+    // built. Reading the list through this keeps the selection honest.
+    val latestItems by rememberUpdatedState(items)
 
     val selectedIndex = items.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
 
@@ -142,7 +166,23 @@ internal fun MiuixFloatingNavBar(
 
     var dragging by remember { mutableStateOf(false) }
     var dragPx by remember { mutableFloatStateOf(0f) }
+
+    // Drag speed in px/s (low-passed), and `stretch` = its normalised magnitude 0..1, which is
+    // what the bead's scale reads. Velocity rather than per-event delta on purpose: a slow long
+    // drag and a fast short one move the finger the same distance per frame only if the speed
+    // matches, and it is speed that should stretch the bead — the delta alone makes a gentle
+    // wiggle look as violent as a flick.
+    var dragVelocity by remember { mutableFloatStateOf(0f) }
     var stretch by remember { mutableFloatStateOf(0f) }
+    var lastEventTime by remember { mutableLongStateOf(0L) }
+
+    // Fling: release with speed and the bead keeps travelling before it settles. Exponential
+    // rather than spline-based: `splineBasedDecay` does not resolve against this BOM's
+    // animation-core, and the difference at this scale (a few tabs) is not perceptible — what
+    // matters is that the bead coasts and then settles instead of stopping dead under the
+    // finger. Friction is high because the unit here is *tabs*, not pixels: the same multiplier
+    // that feels right for a scrolling list would let the bead coast for seconds.
+    val flingDecay = remember { exponentialDecay<Float>(frictionMultiplier = 4f) }
 
     // Refraction ramp for the bead: 0 = flat glass, 1 = fully bent. Tied to the drag so a
     // resting bead runs no shader at all — the lens returns `content.eval(coord)` unchanged
@@ -200,18 +240,32 @@ internal fun MiuixFloatingNavBar(
                         onDragStart = {
                             dragging = true
                             dragPx = 0f
+                            dragVelocity = 0f
+                            lastEventTime = 0L
                         },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
                             dragPx += dragAmount
-                            // Low-pass the per-event delta: raw deltas jitter, and the streak
-                            // should hold its direction for a beat after the finger slows.
-                            stretch = (stretch * 0.55f + (dragAmount / slot) * 0.9f)
-                                .coerceIn(-1f, 1f)
+                            // Speed rather than the raw delta: a slow long drag and a fast short
+                            // one can deliver the same px per event, and only one of them should
+                            // stretch the bead. The first event has no previous timestamp, so it
+                            // borrows one frame's worth.
+                            val now = change.uptimeMillis
+                            val dtMs = if (lastEventTime == 0L) 16L else (now - lastEventTime).coerceIn(1L, 64L)
+                            val isFirst = lastEventTime == 0L
+                            lastEventTime = now
+                            val instant = dragAmount / dtMs * 1000f
+                            // First event takes the instant value outright: seeding the filter
+                            // with zero means a one-event flick (which is exactly what a hard
+                            // throw is) reports 40% of its real speed and slips under the fling
+                            // threshold. Measured: 44px in one event came out as 275px/s instead
+                            // of ~690, so the bead snapped back instead of coasting.
+                            dragVelocity = if (isFirst) instant else dragVelocity * 0.5f + instant * 0.5f
+                            stretch = (abs(dragVelocity) / (slot * FullStretchTabsPerSecond)).coerceIn(0f, 1f)
                         },
                         onDragEnd = {
                             val released = (ball.value + dragPx / slot).coerceIn(0f, lastIndex)
-                            val target = released.roundToInt().coerceIn(0, items.size - 1)
+                            val flingTabsPerSecond = dragVelocity / slot
                             scope.launch {
                                 // Hand the drag's end position to the Animatable before clearing
                                 // the drag offset, so the ball does not jump back to where it was
@@ -219,9 +273,17 @@ internal fun MiuixFloatingNavBar(
                                 ball.snapTo(released)
                                 dragging = false
                                 dragPx = 0f
-                                ball.animateTo(target.toFloat(), LwqMotion.content<Float>(LwqSkin.Miuix))
+                                if (abs(flingTabsPerSecond) >= FlingThresholdTabsPerSecond) {
+                                    ball.animateDecay(flingTabsPerSecond, flingDecay)
+                                    // Decay carries no bounds of its own; clamp before snapping so
+                                    // a hard flick cannot park the bead outside the bar.
+                                    ball.snapTo(ball.value.coerceIn(0f, lastIndex))
+                                }
+                                val settled = ball.value.roundToInt().coerceIn(0, latestItems.size - 1)
+                                ball.animateTo(settled.toFloat(), LwqMotion.content<Float>(LwqSkin.Miuix))
+                                val item = latestItems[settled]
+                                if (item.id != latestCurrentId) latestOnSelect(item)
                             }
-                            if (items[target].id != latestCurrentId) latestOnSelect(items[target])
                         },
                         onDragCancel = {
                             scope.launch {
@@ -281,8 +343,11 @@ internal fun MiuixFloatingNavBar(
                     .graphicsLayer {
                         // Liquid: stretch along the travel direction, squeeze across it, so the
                         // bead reads as a volume being dragged rather than a disc sliding.
-                        scaleX = 1f + abs(stretch) * 0.20f
-                        scaleY = 1f - abs(stretch) * 0.10f
+                        // Amplitude went up with the move to speed-driven stretch: a normal drag
+                        // now reaches 1.0 and visibly lengthens the bead, where the old
+                        // delta-based value sat near 0.2 unless the finger was thrown.
+                        scaleX = 1f + stretch * 0.35f
+                        scaleY = 1f - stretch * 0.15f
                     }
                     // Cast onto the capsule. On a light page the bead and the capsule are both
                     // near-white, so this shadow - not colour - is what proves the bead is a

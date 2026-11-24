@@ -5,6 +5,44 @@
 
 ---
 
+## 2026-11-24 · 第 37 轮｜球按速度拉伸、松手带惯性滑行
+
+继续玻璃。剩下三项里做了两项（速度拉伸、fling 惯性），第三项**重力感应高光本轮不做**——原因在最后一节，不是偷懒。
+
+**做了什么**
+
+1. **拉伸改成按速度**。原来是"每次拖拽增量 / 格宽"再低通，等于拿**位移**冒充**速度**：慢速长拖和快速短甩在单帧里可以给出同样的 px，于是轻轻一晃也会把球拉成椭圆。现在按 `change.uptimeMillis` 算真实 px/s，除以 `FullStretchTabsPerSecond`（6 格/秒）归一化到 0..1 再驱动 `scaleX = 1 + 0.35×s`、`scaleY = 1 - 0.15×s`。6 格/秒这个满量程是按"普通拖拽就该到顶"定标的（一格子约 170ms），不是只奖励暴力甩。
+2. **fling 惯性**。松手时把速度换算成"格/秒"，超过 `FlingThresholdTabsPerSecond`（1.5）就先 `animateDecay` 滑行，clamp 回边界再吸附动画。低于阈值直接吸附——用户停在哪里就是哪里，加惯性反而是抢方向盘。
+3. **顺手修掉一个潜伏的坑**：`onDragEnd` 里原来用闭包捕获的 `items[target]` 取选中项，而 `pointerInput` 的 key 只有 `items.size`。列表内容变了但长度不变时，会读到手势块创建那一刻的列表。加了 `latestItems`（`rememberUpdatedState`），与 `latestCurrentId` 同一套办法——ARCHITECTURE 里那条"手势闭包读外部状态一律 rememberUpdatedState"原来只覆盖了一半。
+
+**产物**
+
+- `core/designsystem/.../navigation/LwqFloatingNavBar.kt`：`dragVelocity` / `lastEventTime` / `flingDecay` 三个状态；`FullStretchTabsPerSecond`、`FlingThresholdTabsPerSecond` 两个常量；手势块与 `graphicsLayer` 重写
+
+**怎么验的**（真机 9f0b9bce，深色 + 物理尺寸，底栏 tab 中心 y=2250）
+
+1. **速度拉伸**：同一段距离、两种速度各抓一帧对比。
+   - 快速（两步到位，`296 → 395 → 488`）：球是明显的横向椭圆，量得 **275px 宽**，对应 `1 + 1.0 × 0.35`，与设计值吻合。
+   - 慢速（每步 +10px、间隔 240ms，`296 → 396`）：球仍是**近正圆**，与静止基线（204px）几乎无差。
+   同一位置、同一距离，只有速度不同 → 差异只能来自速度。
+2. **fling**：`296 → MOVE 500 → UP`。500px 折合 0.77 格，**无惯性应该吸附到日历**（round(0.77)=1）；实测滑到了**设置**（第 3 格）并把页面切了过去——滑行至少 0.73 格。
+3. 反证阈值：`296 → 345 → UP`（0.19 格，速度约 3 格/秒）滑行约 0.3 格，0.19+0.3=0.49 仍不到中点，于是回到待办。与"低于阈值直接吸附"的设计一致。
+4. 无 FATAL，`wm size` 与 `animator_duration_scale` 已复原。
+
+**踩到的新坑**
+
+1. **`splineBasedDecay` 在这个 compose BOM 的 animation-core 里解析不到**（`Unresolved reference`）。改用 `exponentialDecay(frictionMultiplier = …)`。
+2. **低通滤波器的初值是个陷阱**。原来写 `velocity = velocity*0.6 + instant*0.4`，第一次事件 `velocity` 是 0，于是**单事件甩动只报出真实速度的 40%**：44px/一帧本来是约 690px/s，算出来 275px/s，直接掉到 fling 阈值以下，球弹回原格。改成首事件直接取瞬时值。**"一甩就松手"恰恰是最少事件的手势，最需要准确的正是第一次。**
+3. **fling 的速度单位是"格/秒"，不是 px/秒**。`frictionMultiplier` 必须按这个量纲定，4f 在这里约等于"滑 0.3–1 格"；照搬列表滚动的手感（同一个摩擦系数配像素速度）会让球滑好几秒。
+
+**遗留**
+
+- **重力感应边缘高光本轮没做，因为无法验证**：`miuix-blur:0.9.4` 只提供 `rememberTiltLight()`，它内部用 `rememberDeviceTilt()` 订阅真实重力传感器，**没有任何可以注入 `DeviceTilt` 的公开入口**（`LightSource` 构造是私有的，只有 `copy` 可用）。要验证倾斜时光斑是否移动，必须物理晃动设备——自动化做不到，我也不打算"接了就算做完"。这条留给你手动倾斜确认，或者等有录像条件时再做。
+- 玻璃还没扩到 `Attached` 底栏 / `LwqDialogSheet` / 卡片。
+- 帧耗时仍未量测（`gfxinfo` 在此设备不通，见第 36 轮）。
+
+---
+
 ## 2026-11-24 · 第 36 轮｜玻璃补上 InnerShadow 与 Vibrancy，色散实测后关掉
 
 YG 说"继续玻璃"。第 35 轮把折射的几何修对了，但上游那套 `liquid/` 还差两件没搬：内阴影（厚度）与饱和度（vibrancy）。本轮补齐，顺带把拖了两轮的"色散值不值得 7 次采样"用实测答掉。

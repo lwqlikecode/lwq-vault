@@ -85,6 +85,25 @@ class XxxFeature : FeatureEntry {
 
 手势：`detectHorizontalDragGestures`，球位置存成"浮点 tab 索引"的 `Animatable<Float>`——`animateTo` 自带互斥会取消上一次吸附，`snapTo` 会取消被拖动打断的吸附，不需要手工管理 Job。松手先把拖动终点 `snapTo` 进去再清 `dragPx`，否则球会跳回按下位置。tab 等宽（`weight(1f)`），所以中心位置能直接由节点宽度算出，不必逐项 `onGloballyPositioned`。
 
+### 速度与惯性（第 37 轮）
+
+**拉伸必须由速度驱动，不能由位移驱动。** 原来的写法是「每次拖拽增量 ÷ 格宽」再低通，等于拿单帧位移冒充速度：慢速长拖与快速短甩可以给出同样的 px，于是轻轻一晃也会把球拉成椭圆。现在按 `change.uptimeMillis` 算真实 px/s：
+
+| 量 | 值 | 说明 |
+|---|---|---|
+| 满量程 | 6 格/秒 | 一格约 170ms 即到顶，普通拖拽就该拉满，不是只奖励暴力甩 |
+| `scaleX` | `1 + 0.35 × s` | 实测快速甩 275px 宽 vs 基线 204px |
+| `scaleY` | `1 - 0.15 × s` | 横向拉长、纵向压扁，读作被拖动的体积 |
+| fling 阈值 | 1.5 格/秒 | 低于它直接吸附：用户停在哪里就是哪里，加惯性是抢方向盘 |
+
+松手换算成「格/秒」，超阈值先 `animateDecay` 滑行，**clamp 回 `[0, lastIndex]` 再吸附**（decay 本身没有边界，硬甩会把球送出栏外）。
+
+三条踩过的：
+
+1. **低通滤波器的初值是陷阱**。`v = v0*0.6 + instant*0.4` 里 `v0` 初值为 0，于是**单事件甩动只报出 40% 的真实速度**（690px/s 算成 275px/s），正好掉到 fling 阈值以下，球弹回原格。首事件必须直接取瞬时值——"一甩就松手"恰恰是事件最少、最需要准确的手势。
+2. **`splineBasedDecay` 在当前 compose BOM 的 animation-core 里解析不到**（`Unresolved reference`），用 `exponentialDecay(frictionMultiplier = 4f)`。两者在这个尺度上肉眼无差别，要点是"会滑行再吸附"，不是曲线族。
+3. **速度单位是"格/秒"而不是 px/秒**，摩擦系数必须按这个量纲定。照搬列表滚动的像素手感，同一个系数会让球滑好几秒。
+
 **玻璃态必须有与背景无关的视觉线索。** 这是第 27 轮用像素测出来的教训：深色页面是 `#000000`、胶囊下方常是空白，模糊一张黑页面仍是黑，tint 只能把它抬到 `#141414`——而关闭态的 `surface` 恰好是 `#1C1C1C`，两者差 3%，开关如同无效。所以玻璃态额外叠**顶部渐变亮带**（`capsuleSheen`）+ **1dp 描边**（`capsuleRim`），纯色态没有；这两样不依赖背后有什么。
 
 浅色要**反着来**：模糊 `#F7F7F7` 得到 `#F7F7F7`，白色 tint 只会推向 `#FFFFFF`（正是要区别于的纯色），所以浅色用**暗色** tint（`Black 0.03`）把胶囊沉到纯白之下，sheen 收成最顶部一条细高光。⚠️ 浅色下白色 sheen 会抵消暗 tint——两者同时加会把胶囊拉回 `#FEFEFE`，比不改还接近纯白。
@@ -355,7 +374,7 @@ LwqNavigationBar · LwqNavigationRail
 
 **但「回到第一个 tab」是例外，必须特判。** `popUpTo(start) + navigate(start)` 让 Navigation 把这次跳转当成 **pop**（栈由 2 层收到 1 层），于是走 `popEnter/popExit`，而这两条的方向映射是按「返回上一级」写的，会让第一个 tab 从右边滑进来——看起来就像动画反了。所以 pop 的两条 transition 里先判断 `targetState.destination.route == firstTabId`，命中则改用与 enter/exit 一致的方向映射。二级页返回（pop 目标是 `settings` 之类）仍走原映射。
 
-**`pointerInput` 的 block 只在 key 变化时重建，不是每次重组都重建。** 在里面直接读 `currentId`、回调或列表，等于把值冻结在创建那一刻——第 28 轮那个「球滑过去了页面不动」就是这么来的：启动时 block 捕获 `currentId = "tasks"`，之后切到设置页 block 不重建，拖回待办时 `items[target].id != currentId` 恒为 false，`onSelect` 被跳过。凡是长生命周期手势里要读的外部状态，一律 `rememberUpdatedState`。
+**`pointerInput` 的 block 只在 key 变化时重建，不是每次重组都重建。** 在里面直接读 `currentId`、回调或列表，等于把值冻结在创建那一刻——第 28 轮那个「球滑过去了页面不动」就是这么来的：启动时 block 捕获 `currentId = "tasks"`，之后切到设置页 block 不重建，拖回待办时 `items[target].id != currentId` 恒为 false，`onSelect` 被跳过。凡是长生命周期手势里要读的外部状态，一律 `rememberUpdatedState`。第 37 轮发现这条只落实了一半：`items` 本身仍是闭包捕获，而 key 只有 `items.size`——列表内容变了但长度不变时会读到旧列表，于是补了 `latestItems`。**按 size 做 key 不等于按内容做 key。**
 
 **系统返回预览已关闭**（`android:enableOnBackInvokedCallback="false"`）。Android 14+ 的 predictive back 会让系统自己绘制返回预览，与 NavHost 的 pop transition 叠加成"旧页半透明压在新页上"的残留。要重新启用它，必须把动画改成跟随手势进度的 `SeekableTransitionState`，不能只是把开关打开。
 
@@ -364,7 +383,7 @@ LwqNavigationBar · LwqNavigationRail
 ## 5. 当前已知缺陷
 
 1. ~~状态栏图标颜色与浅色背景冲突~~ —— S4 已修：`ApplySystemBarAppearance` 用 `tokens.colors.isLight` 设置 `isAppearanceLightStatusBars/NavigationBars`。
-2. 液态玻璃只接了悬浮底栏。`Attached` 底栏 / Dialog 浮层 / 卡片都没接；API 26–32 的降级只有代码兜底、无对应设备可验；模糊开启时每帧录制整个内容层，滚动流畅度未量化（第 36 轮试过 `dumpsys gfxinfo`，此设备取不到帧数据：`Total frames rendered: 0`、`framestats` 空表）。折射**已挂到球与胶囊**，内阴影与 Vibrancy 也已接（第 34–36 轮，见 3.1「折射透镜」与「厚度与鲜度」），色散实测后默认关闭。剩余：拖动没有按速度的横向拉伸、重力感应高光未接、拖动没有 fling 惯性。
+2. 液态玻璃只接了悬浮底栏。`Attached` 底栏 / Dialog 浮层 / 卡片都没接；API 26–32 的降级只有代码兜底、无对应设备可验；模糊开启时每帧录制整个内容层，滚动流畅度未量化（第 36 轮试过 `dumpsys gfxinfo`，此设备取不到帧数据：`Total frames rendered: 0`、`framestats` 空表）。折射**已挂到球与胶囊**，内阴影与 Vibrancy 也已接（第 34–36 轮，见 3.1「折射透镜」与「厚度与鲜度」），色散实测后默认关闭；按速度的拉伸与 fling 惯性见 3.1「速度与惯性」（第 37 轮）。剩余：重力感应高光未接——**卡在验证上，不是实现上**：库只暴露 `rememberTiltLight()`，它内部 `rememberDeviceTilt()` 订阅真实重力传感器，`LightSource` 构造私有（只有 `copy` 公开），没有可注入 `DeviceTilt` 的入口，倾斜时光斑动不动只能靠物理晃动设备判断，自动化做不到。
 3. ~~`LwqButton` 建而未用~~ —— 第 29 轮起用于编辑浮层的保存按钮与详情页操作。
 4. `featureRegistry` 仍然手写，未接 DI。
 5. `LwqSettingsStore` 是进程级单例 + SharedPreferences，没有 ViewModel 隔离，也尚未与其他设置项统一。`LwqDatabase.get()` 与 `taskRepository(context)` 同样是无 DI 的单例，S6 一起换掉。
