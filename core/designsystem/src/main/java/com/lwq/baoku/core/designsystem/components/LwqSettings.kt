@@ -93,12 +93,13 @@ fun LwqScreenTitle(text: String, modifier: Modifier = Modifier) {
 @Composable
 fun LwqSettingsGroup(
     title: String? = null,
+    modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val skin = LocalLwqSkin.current
     val tokens = LocalLwqTokens.current
 
-    Column(Modifier.fillMaxWidth()) {
+    Column(modifier.fillMaxWidth()) {
         if (title != null) {
             when (skin) {
                 LwqSkin.Miuix -> SmallTitle(title)

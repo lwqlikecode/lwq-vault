@@ -39,6 +39,15 @@ interface TaskRepository {
      * its new neighbours has been exhausted, in which case the list is renormalised.
      */
     suspend fun reorder(id: Long, beforeId: Long?, afterId: Long?)
+
+    /** Every live task rendered as a transfer file. Tombstones are not exported. */
+    suspend fun exportJson(): String
+
+    /**
+     * Imports a transfer file. Rows whose (title, due date) already exist are skipped
+     * instead of duplicated; ids from the file are ignored and reassigned.
+     */
+    suspend fun importJson(json: String): ImportOutcome
 }
 
 /** Gap between neighbours on insert; leaves room for ~10 midpoint drops before a renormalise. */
@@ -140,6 +149,52 @@ class RoomTaskRepository(
             else -> null
         }
         if (target != null) dao.setSortOrder(id, target, stamp)
+    }
+
+    override suspend fun exportJson(): String =
+        TaskTransfer.encode(dao.allActive().map(TaskEntity::toDomain))
+
+    override suspend fun importJson(json: String): ImportOutcome {
+        val drafts = TaskTransfer.decode(json)
+        if (drafts.isEmpty()) return ImportOutcome(imported = 0, skipped = 0)
+
+        // Dedupe on (title, due date), scoped to what is already stored. Chosen over a
+        // content hash because the user's mental model of "the same task" is its name and
+        // when it is due, not its notes or importance.
+        val seen = dao.allActive()
+            .map { it.title.trim() to it.dueAt }
+            .toMutableSet()
+
+        val stamp = now().toEpochMilli()
+        var nextOrder = (dao.maxSortOrder() ?: 0L) + SORT_GAP
+        val pending = ArrayList<TaskEntity>(drafts.size)
+        var skipped = 0
+
+        drafts.forEach { draft ->
+            val key = draft.title.trim() to draft.dueAt?.toEpochMilli()
+            // Second occurrence inside the same file is skipped too, otherwise importing
+            // a file twice in a row would still double everything up.
+            if (!seen.add(key)) {
+                skipped++
+            } else {
+                pending += TaskEntity(
+                    title = draft.title.trim(),
+                    notes = draft.notes,
+                    dueAt = draft.dueAt?.toEpochMilli(),
+                    allDay = draft.allDay,
+                    importance = draft.importance.level,
+                    reminderAt = draft.reminderAt?.toEpochMilli(),
+                    rrule = draft.rrule,
+                    doneAt = draft.doneAt?.toEpochMilli(),
+                    sortOrder = nextOrder,
+                    createdAt = draft.createdAt?.toEpochMilli() ?: stamp,
+                    updatedAt = stamp,
+                )
+                nextOrder += SORT_GAP
+            }
+        }
+        if (pending.isNotEmpty()) dao.insertAll(pending)
+        return ImportOutcome(imported = pending.size, skipped = skipped)
     }
 
     /**

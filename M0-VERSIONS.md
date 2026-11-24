@@ -31,6 +31,17 @@ Invoke-WebRequest -UseBasicParsing -TimeoutSec 12 `
 
 阿里云镜像 33ms 返回、`dl.google.com` 直连失败 → 结论是网络而不是版本。修法见 `settings.gradle.kts`（镜像优先，官方留在后备）+ `gradle.properties`（`http.connectionTimeout` / `http.socketTimeout` 各 20s，让后备源快速失败而不是静默挂住）。改完同一条命令 71 秒通过。
 
+### 另外两条通道（第 30 轮逐个实测，结论不同）
+
+| 通道 | 源 | 实测 |
+|---|---|---|
+| Gradle 发行包 | 腾讯 `mirrors.cloud.tencent.com/gradle/gradle-9.6.1-bin.zip` | 官方 `services.gradle.org` 通但 **2.6s**，镜像 **53ms**。`gradle-wrapper.properties` 已改指镜像、`retries=2`；改完实跑 `gradlew --version` 确认能从零自举 |
+| Android SDK（平台 / build-tools） | 官方 `dl.google.com/android/repository/` | **可达**：`repository2-3.xml` 412ms、`repository2-1.xml` 97ms。**不要顺手也加镜像**——挂掉的只是 `/dl/android/maven2/` 那条路径，把好通道切断只会引入新的不确定性 |
+
+腾讯也有 AndroidSDK 镜像（`mirrors.cloud.tencent.com/AndroidSDK/repository2-3.xml`，实测 265ms），作为官方源将来失效时的兜底备选。
+
+⚠️ `spike/probe` 是**独立构建**，有自己的 `settings.gradle.kts`。改镜像时两个都要改，否则探针工程会单独踩坑。
+
 ## 2. 宿主机事实
 
 - Android Studio `E:\Android Studio`（2026.1.1，`AI-261.23567.138.2611.15503007`）

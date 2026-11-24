@@ -188,6 +188,20 @@ TaskListViewModel                      :feature:tasks    只认识 StateFlow
 
 实体/DAO 改动后如果 KSP 没重新跑，`TaskDao_Impl` 会是旧的——症状是运行期 `IllegalStateException: Method not found`。改 DAO 后确认 `:core:database:kspDebugKotlin` 真的执行了。
 
+### 导入导出（文件格式）
+
+`TaskTransfer`（`:core:data`）把任务列表写成单个 JSON，`TaskRepository.exportJson/importJson` 负责取数与落库，`feature:settings` 的两个 SAF 入口负责选文件。
+
+用平台自带的 `org.json`，不引 kotlinx.serialization：一个文件格式不值得为整个 data 模块引入编译器插件与生成的序列化器。
+
+三条设计约束：
+
+1. **文件里没有 id**。导入时一律由数据库重新分配主键，否则把同一个文件导进第二台设备就会撞上本地已有的行。
+2. **去重键是 (标题, 截止时间)**，不是内容哈希。用户心里"同一件事"是它的名字和什么时候到期，备注或重要度改过仍然是同一件。同一文件内重复出现也按同一规则去掉，所以连导两次不会翻倍。
+3. **`org.json` 的两个默认值都是坑**：`optString()` 对 JSON null 返回字面量 `"null"`，`optLong()` 返回 0。两者都会静默产生脏数据，所以全部读值都过一层 `stringOrNull` / `millisOrNull`。
+
+导出的行**不含软删墓碑**：这是给人用的数据副本，不是数据库备份。`sortOrder` 也不导出——导入时按到达顺序重新分配，所以"导出再导入"会保留相对顺序但重置间距。
+
 ## 4. 主题层（S4 完成）
 
 ```
@@ -293,7 +307,7 @@ LwqNavigationBar · LwqNavigationRail
 3. ~~`LwqButton` 建而未用~~ —— 第 29 轮起用于编辑浮层的保存按钮与详情页操作。
 4. `featureRegistry` 仍然手写，未接 DI。
 5. `LwqSettingsStore` 是进程级单例 + SharedPreferences，没有 ViewModel 隔离，也尚未与其他设置项统一。`LwqDatabase.get()` 与 `taskRepository(context)` 同样是无 DI 的单例，S6 一起换掉。
-6. **平板上尚未重装验证。** `Expanded` 双栏与 Rail 皮肤切换只在手机上用 `wm size 3200x2436` 造宽屏验过，没有真实平板（25053RP5CC）数据；玻璃在 SDK 36 上是否同样工作也未验证。
+6. **平板尚未验证（按 YG 指示搁置，见 BACKLOG 第 2 节）。** `Expanded` 双栏与 Rail 皮肤切换只在手机上用 `wm size 3200x2436` 造宽屏验过，没有真实平板（25053RP5CC）数据；玻璃在 SDK 36 上是否同样工作也未验证。
 7. **拖拽没有边缘自动滚动。** 拖到列表可视区外不会滚动，所以长列表只能把条目挪到当前屏范围内；行等高 + 中点插入的逻辑本身是对的，缺的是 `LazyListState` 的边缘滚动循环。
 8. **截止时间没有日历选择器。** 只有「今天/明天/后天/无」加「全天/09:00/12:00/18:00/21:00」两排快捷项。落在更远日期的任务在编辑时会被显示成"今天"——不动保存则原值不变，但界面表达不了它。
 9. **双栏模式下删掉被选中的条目**，右侧会停在"这条待办不存在"，不会自动清空选择。

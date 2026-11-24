@@ -92,6 +92,9 @@ fun SettingsHomeScreen(onOpenTheme: () -> Unit, modifier: Modifier = Modifier) {
         }
 
         Spacer(Modifier.height(10.dp))
+        DataTransferSection()
+
+        Spacer(Modifier.height(10.dp))
         LwqSettingsGroup(title = "后续接入") {
             LwqSettingsRow(
                 title = "WebDAV 云同步",

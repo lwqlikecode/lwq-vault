@@ -5,6 +5,55 @@
 
 ---
 
+## 2026-11-24 · 第 30 轮｜网络镜像收尾、平板搁置、待办导入导出
+
+YG 给了三条：往清单里加「网络拉取走国内可用源」「平板验证暂停」「待办加导入导出」。第一条先勘察了每一层下载通道，第三条做完了。
+
+**做了什么**
+
+1. **网络（补齐上一轮没覆盖的通道）**。逐个通道实测而不是笼统"加镜像"：
+   - `services.gradle.org` 通但 2.6s，腾讯 `mirrors.cloud.tencent.com/gradle` 53ms → `gradle-wrapper.properties` 改指镜像，`retries` 从 0 调到 2。**改完真的跑了一次 `gradlew --version`**，从零下载发行包成功（此前 `wrapper/dists` 目录根本不存在——这个工程一直直接调本地 gradle，wrapper 从没被验证过）。
+   - `spike/probe/settings.gradle.kts` 是独立构建，上一轮漏了，同样加阿里云镜像优先。
+   - **SDK 源不用改**：`dl.google.com/android/repository/repository2-3.xml` 实测 97–412ms 可达，挂掉的只是 `/dl/android/maven2/` 那条路径。这条区分很重要——否则会顺手把一个好通道也切断。
+2. **平板验证搁置**，原因与恢复条件写进 BACKLOG，不再每轮当"待验项"挂着。
+3. **新建 `BACKLOG.md`**：此前"待办"散在 PROGRESS 的遗留段、ARCHITECTURE 的缺陷清单和 README 的状态表里，没有一处能一眼看全。
+4. **待办导入导出**（设置页 → 数据）：
+   - `core:data/TaskTransfer.kt`：编码/解析，基于平台自带的 `org.json`，不引 kotlinx.serialization（一个文件格式不值得为一个模块引入编译器插件）。
+   - `TaskRepository.exportJson()` / `importJson()`：导出全部非墓碑行；导入忽略文件里的 id（由数据库重分配）、按 (标题, 截止时间) 去重、同文件内的重复也去掉。
+   - `feature:settings/DataTransferSection.kt`：两个 SAF 入口（`CreateDocument` / `OpenDocument`），不需要任何存储权限，落点由用户自己选。
+   - 顺带给 `LwqSettingsGroup` 补了 `modifier` 参数（此前不能从外面调间距）。
+
+**产物**
+
+- `BACKLOG.md`（新）
+- `core/data/.../TaskTransfer.kt`（新）、`TaskRepository.kt`（加 2 个方法）
+- `core/database/.../TaskDao.kt`（加 `allActive()` 与 `insertAll()`）
+- `feature/settings/.../DataTransferSection.kt`（新）、`SettingsFeature.kt`、`build.gradle.kts`
+- `gradle/wrapper/gradle-wrapper.properties`、`spike/probe/settings.gradle.kts`
+
+**怎么验的**（真机 9f0b9bce）
+
+1. wrapper 自举：`gradlew --version` 从腾讯镜像下载发行包到 100%，输出 Gradle 9.6.1 版本信息。
+2. 导出：设置 → 数据 → 导出待办 → SAF 里默认文件名已是 `lwq-tasks-20261124.json` → 保存。`/sdcard/Download/` 里落地 1446 字节，格式正确，5 条任务，无 id 字段，`dueAt` 按 epoch 毫秒存。
+3. 导入（全新文件重复导入）：再选同一个文件 → **「导入 0 条，跳过 5 条已存在的」**。
+4. 导入（真恢复）：删掉 Task Delta（4 项 → 3 项）→ 导入 → **「导入 1 条，跳过 4 条已存在的」**，列表回到 4 项且 Task Delta 回来。
+5. 错误路径：`broken.json`（非法 JSON）→「导入失败：文件不是合法的 JSON」；`foreign.json`（合法 JSON 但不是本应用格式）→「导入失败：这不是本应用的待办导出文件」。两次都无崩溃。
+6. `logcat` 无 FATAL；验完删掉设备上的测试文件，`wm size` 仍是物理尺寸、`animator_duration_scale=1`。
+
+**踩到的新坑**
+
+1. **小米的 SAF 不是 AOSP DocumentsUI**，是「安全访问」选择器：默认停在「最近」标签，把整个 `/sdcard` 的图片按时间倒序列出来，**子目录里的文件被淹在后面**；而且它是"多选 + 确定"两步（点文件只是选中，还要点右下角确定）。要选到 `Download` 里的文件必须切「浏览」→「下载」。
+2. **文件名默认值生效≠用户看得见它**。第一次打开时「保存」按钮旁边确实预填了 `lwq-tasks-20261124.json`，但「最近」列表里同一屏有几十个我的测试截图，找目标文件花的时间比功能本身还长——这也说明**验证用的临时截图要及时清**。
+3. **又是目测坐标的坑**：设备上那批历史 png（`f1/g2/h1` 等）让我一度以为选择器没刷新。结论同第 29 轮：一切点击坐标以 `uiautomator dump` 的 `bounds` 为准。
+
+**遗留**
+
+- 导入导出见 BACKLOG 第 3 节的剩余四项（M5 合并策略、`sortOrder` 不入格式、无自动备份、去重键的局限）。
+- 网络：依赖缓存仍是热的，"冷缓存从零构建一次"没做（要清 `GRADLE_USER_HOME`，成本较高），留在 BACKLOG。
+- 平板验证按 YG 意见搁置。
+
+---
+
 ## 2026-11-24 · 第 29 轮｜M2 待办核心落地（Room → 列表 → 详情 → 拖拽 → 搜索 → 软删）
 
 **做了什么**

@@ -6,9 +6,9 @@
 
 ## 最新进展
 
-**2026-11-24 · 第 29 轮｜M2 待办核心落地**
+**2026-11-24 · 第 30 轮｜网络镜像收尾、平板搁置、待办导入导出**
 
-`:core:database` / `:core:data` / `:feature:tasks` 从空壳变成可用功能：Room 2.8.5 + KSP 2.3.14 建表（schema 入库），五个列表（今天/计划/全部/重要/已完成）、新建与编辑浮层、详情页、长按拖拽排序、搜索、软删全部真机跑通；Expanded 双栏用 `wm size` 造出宽屏验证。顺带把 `immersiveRoutes` 从 `:app` 硬编码改成由 `FeatureEntry` 声明。途中最大的一笔是构建：`dl.google.com` 在本机 TLS 被重置且 Gradle 不超时，卡死 15 分钟，改阿里云镜像后 71 秒通过。
+三条指令各一件。网络按**通道**逐个实测而不是笼统加镜像：Gradle 发行包改走腾讯源（官方 2.6s vs 镜像 53ms，并实跑 `gradlew --version` 确认能自举），`spike/probe` 补上阿里云镜像，**而 SDK 源实测可达（97–412ms）故不动**——挂掉的只是 `/dl/android/maven2/` 那一条路径。平板验证按指示搁置，原因与恢复条件写进新的 [BACKLOG.md](BACKLOG.md)。导入导出落在设置页「数据」分组：SAF 选文件、`org.json` 零新依赖、忽略文件里的 id、按 (标题, 截止) 去重；导出 / 全新导入 / 重复导入 / 非法 JSON / 异格式 JSON 五条链路全部真机验过。
 
 → 完整日志见 **[PROGRESS.md](PROGRESS.md)**
 
@@ -16,13 +16,13 @@
 
 | 项 | 状态 |
 |---|---|
-| 里程碑 | **M0 基建完成**；**M2 待办核心完成**（日历与同步未开始） |
+| 里程碑 | **M0 基建完成**；**M2 待办核心完成**（含导入导出）；日历与同步未开始 |
 | 可装机 APK | `app/build/outputs/apk/debug/app-debug.apk` |
-| 功能完整度 | 待办可用：列表 / 详情 / 新建 / 编辑 / 拖拽排序 / 搜索 / 软删 / 双栏；日历、WebDAV、提醒仍是占位 |
+| 功能完整度 | 待办可用：列表 / 详情 / 新建 / 编辑 / 拖拽排序 / 搜索 / 软删 / 双栏 / 导入导出；日历、WebDAV、提醒仍是占位 |
 | 数据 | Room `lwq-vault.db`（version 1，schema 导出至 `core/database/schemas/`，无 destructive fallback） |
 | 构建 | Gradle 9.6.1 · AGP 9.4.1 · JBR 21 · compileSdk 37.2 · minSdk 26 · Kotlin 2.4.21 · KSP 2.3.14 |
-| 依赖源 | 阿里云镜像优先（`dl.google.com` 在本机不可达，见 M0-VERSIONS.md） |
-| 验证设备 | 手机 M610BB（Android 17 / SDK 37）已验；平板 25053RP5CC（Android 16 / SDK 36）**未连接、未验证** |
+| 依赖源 | Maven 走阿里云镜像、Gradle 发行包走腾讯镜像、SDK 源为官方（实测可达）。详见 M0-VERSIONS.md §1.1 |
+| 验证设备 | 手机 M610BB（Android 17 / SDK 37）已验；平板 25053RP5CC（Android 16 / SDK 36）**按 YG 指示搁置** |
 
 ## 构建
 
@@ -33,30 +33,35 @@ $env:GRADLE_USER_HOME="D:\codex\.gradle-home"
 adb install -r -t app\build\outputs\apk\debug\app-debug.apk
 ```
 
+`gradlew` 的发行包现在从腾讯镜像拉（`gradle/wrapper/gradle-wrapper.properties`），首次执行会下载约 100MB 并缓存到 `GRADLE_USER_HOME/wrapper/dists`。本机也装了独立的 Gradle 9.6.1 在 `D:\codex\tools\`，两条路等价。
+
 ## 版本控制
 
 本机仓库，主分支 `main`。
 
-不提交：`build/`、`.gradle/`、`.kotlin/`、`.idea/`、`*.iml`、`captures/`、`local.properties`。
-提交：`gradle/wrapper/` 整个目录（含 `gradle-wrapper.jar`——少了它 `gradlew` 直接跑不起来）、`spike/probe` 的源码。
+不提交：`build/`、`.gradle/`、`.kotlin/`、`.idea/`、`*.iml`、`captures/`、`local.properties`、验证截图（`.shots/`）。
+提交：`gradle/wrapper/` 整个目录（含 `gradle-wrapper.jar`——少了它 `gradlew` 直接跑不起来）、`spike/probe` 的源码、`core/database/schemas/`（Room 导出的 schema，迁移审查的唯一依据）。
 
 `.gitattributes` 把仓库行尾统一成 LF，只有 `*.bat` 留 CRLF（cmd.exe 用裸 LF 会解析错）。
 
-⚠️ `gradle.properties` 里的 `org.gradle.java.home=E:\Android Studio\jbr` 是**本机**的 JDK 路径，会随仓库一起走，换机器构建前先改这一行。`local.properties` 的 `sdk.dir` 同理，但它已被忽略，需要在新机器上重建。
+⚠️ `gradle.properties` 里的 `org.gradle.java.home=E:\Android Studio\jbr` 是**本机**的 JDK 路径，会随仓库一起走，换机器构建前先改这一行。`local.properties` 的 `sdk.dir` 同理，但它已被忽略，需要在新机器上重建。换到**不同的网络环境**时，`settings.gradle.kts` 里的镜像优先级也要复核（见 BACKLOG 第 1 节）。
+
+提交信息用无 BOM 的 UTF-8 文件 + `git commit -F`：本机是 Windows PowerShell 5.1，中文参数走命令行会乱码。
 
 ## 文档
 
 | 文件 | 内容 |
 |---|---|
 | [PROGRESS.md](PROGRESS.md) | **进度日志，每轮追加** |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | 模块树、可扩展性契约、布局断点、底栏实现、已知缺陷 |
-| [M0-VERSIONS.md](M0-VERSIONS.md) | 版本锁定、环境绑定、7 条踩坑记录 |
+| [BACKLOG.md](BACKLOG.md) | **待办清单**：网络源、平板验证、导入导出剩余项、玻璃善后、里程碑路线、技术债 |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 模块树、可扩展性契约、布局断点、数据层、底栏实现、浮层、已知缺陷 |
+| [M0-VERSIONS.md](M0-VERSIONS.md) | 版本锁定、环境绑定、依赖源与踩坑记录 |
 | [M0-LAYOUT.md](M0-LAYOUT.md) | 设备矩阵、三档断点实测、决策依据 |
 
 `spike/probe` 是一次性验证工程（布局断点探针），独立构建，不参与主工程。
 
 ## 维护约定
 
-1. **每轮结束必须更新两处**：`PROGRESS.md` 顶部追加一条（做了什么 / 产物 / 怎么验的 / 遗留），本文件「最新进展」换成该轮摘要。
-2. 未修的缺陷只记在 `ARCHITECTURE.md` 的缺陷清单里，不散落在对话中。
+1. **每轮结束必须更新三处**：`PROGRESS.md` 顶部追加一条（做了什么 / 产物 / 怎么验的 / 遗留）、本文件「最新进展」换成该轮摘要、`BACKLOG.md` 里做完的划掉、新发现的问题补上。
+2. **分工不要混**：还没做的事进 `BACKLOG.md`；已存在的缺陷与架构约束进 `ARCHITECTURE.md` 的缺陷清单；做过的事进 `PROGRESS.md`。
 3. 所有版本变更同步 `gradle/libs.versions.toml`，并在 `M0-VERSIONS.md` 记录原因。

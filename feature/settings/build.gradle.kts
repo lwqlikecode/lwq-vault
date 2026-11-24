@@ -26,4 +26,7 @@ dependencies {
     implementation(project(":core:feature-api"))
     implementation(project(":core:data"))
     implementation(project(":core:sync"))
+
+    // rememberLauncherForActivityResult for the import/export file pickers.
+    implementation(libs.androidx.activity.compose)
 }

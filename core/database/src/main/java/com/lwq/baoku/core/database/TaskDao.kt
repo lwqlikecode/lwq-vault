@@ -82,10 +82,20 @@ interface TaskDao {
     @Query("SELECT * FROM task WHERE deletedAt IS NULL AND doneAt IS NULL ORDER BY sortOrder, id")
     suspend fun observeOpenSnapshot(): List<TaskEntity>
 
+    /**
+     * Every live row, completed ones included, for export. Tombstones are excluded on
+     * purpose: an export is a portable copy of the user's tasks, not a database dump.
+     */
+    @Query("SELECT * FROM task WHERE deletedAt IS NULL ORDER BY sortOrder, id")
+    suspend fun allActive(): List<TaskEntity>
+
     // ---- writes ------------------------------------------------------------
 
     @Insert
     suspend fun insert(entity: TaskEntity): Long
+
+    @Insert
+    suspend fun insertAll(entities: List<TaskEntity>): List<Long>
 
     @Update
     suspend fun update(entity: TaskEntity)
