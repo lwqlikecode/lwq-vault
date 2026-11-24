@@ -184,9 +184,12 @@ InstallerX-Revived 的 `ui/library/liquid/`（Apache 2.0，改编自 [Kyant0/And
 
 **其它玻璃善后（与前四项独立）**
 
-- [ ] **胶囊常驻 lens + 内阴影的帧耗时没量测**：胶囊每帧跑折射 shader（264×58dp），内阴影每帧还要录一个 offscreen layer 再模糊一次。**第 36 轮试过 `dumpsys gfxinfo`，这条路在这台设备上不通**：滚动设置页与拖动球两种负载下都是 `Total frames rendered: 0`，`framestats` 表头后没有任何一行。下次改用 Perfetto（`perfetto -c category=gfx` + `gfxinfo` 或 `SurfaceFlinger --latency`），或者干脆在低端机上体感对比。**没有数字就不要写数字。**
+- [ ] **胶囊常驻 lens + 内阴影的帧耗时没量测**：胶囊每帧跑折射 shader（264×58dp），内阴影每帧还要录一个 offscreen layer 再模糊一次。**adb 侧三条采帧路在这台 ROM 上全断**（第 36 + 38 轮实测）：`dumpsys gfxinfo` 是 `Total frames rendered: 0`、`gfxinfo framestats` 表头后无数据、`SurfaceFlinger --latency` 无论静止还是滚动中只返回一行 `8333331`（120Hz 刷新周期），`--latency-clear` 之后再滚也一样。下次只能上 Perfetto（`perfetto -c category=gfx` + trace_processor 解析）或用高速摄像，或者干脆在低端机上体感对比。**没有数字就不要写数字。**
 - [x] ~~拖动 fling 惯性~~ —— **第 37 轮已做**：松手速度 ≥1.5 格/秒时先 `animateDecay(frictionMultiplier = 4f)` 滑行，clamp 回边界再吸附。注意**速度单位是"格/秒"**，摩擦系数必须按这个量纲定；照搬列表滚动的像素手感会让球滑好几秒。另：`splineBasedDecay` 在当前 BOM 的 animation-core 里解析不到，用的是 `exponentialDecay`。
-- [ ] 玻璃扩到 `Attached` 底栏 / Dialog 浮层 / 卡片。
+- [ ] **玻璃扩到别的表面——三个目标各有一条硬障碍（第 38 轮逐个试过）**：
+  - **页面内的表面（FAB / 卡片）**：自引用崩溃。`lwqGlassSource` 把整个内容容器录进 `GraphicsLayer`，容器内的任何表面采样同一份 backdrop，等于让录制层包含自己的采样者 → `RenderNode::prepareTreeImpl` 递归到 native 栈溢出（500+ 帧，不是可捕获的异常）。**唯一出路**是把 source 挂到更小的容器上、让浮层成为它的兄弟；那需要先做一个小实验确认嵌套 backdrop 不自引用，属于本轮范围外的重构。
+  - **`LwqDialogSheet`（Dialog）**：跨窗口。Dialog 内容绘制在独立 Window 里，主窗口的 `GraphicsLayer` 不在它的绘制树中，坐标反推也拿不到；要做得走 `PixelCopy` 截屏，性能与隐私代价都不值得。
+  - **`Attached` 底栏**：不浮在内容上。贴底样式的页面内容不会从它下面穿过，玻璃没有采样对象，做出来与纯色几乎无差别（第 27 轮量过：纯黑页面上模糊与纯色的亮度差 3%）。
 
 ---
 

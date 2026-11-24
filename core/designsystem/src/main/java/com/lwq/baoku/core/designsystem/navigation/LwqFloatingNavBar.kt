@@ -486,6 +486,14 @@ private fun ballLens(progress: Float): LwqLensSpec? {
  * `depthEffect` is off: the radial term is what makes a small round bead look convex, but on
  * a surface 4.5× wider than it is tall it bends the long edges towards the centre and the
  * capsule starts to look like it is bulging in the middle.
+ *
+ * A press ramp (12→20dp while dragging) was implemented and then removed: measured on both
+ * themes, the capsule's right half changed by 0.08/255 mean and 1.0 max, with zero pixels
+ * over 6. Widening the band only changes *which* pixels get displaced, and what sits behind
+ * this half of the bar is flat card — displacing flat white still yields flat white. The bead
+ * reads because it happens to sit on a line of text. **Refraction needs spatial frequency in
+ * the backdrop, not just a wider band.** Don't re-add this without a backdrop that has text
+ * under the capsule.
  */
 private val CapsuleLens = LwqLensSpec(
     refractionHeight = 12.dp,

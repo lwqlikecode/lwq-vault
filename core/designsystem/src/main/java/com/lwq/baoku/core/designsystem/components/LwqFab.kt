@@ -27,6 +27,13 @@ import top.yukonga.miuix.kmp.icon.extended.Add
  * Hand-drawn rather than the upstream FABs: Miuix's is a squircle at its own
  * elevation and Material's is a rounded square, so keeping one shape across skins
  * means owning it here.
+ *
+ * **Not a glass surface, and it cannot be one.** A FAB sits *inside* the content container
+ * that `Modifier.lwqGlassSource` records, so sampling that same backdrop from here makes the
+ * recorded layer contain its own sampler: HWUI recurses through `RenderNode::prepareTreeImpl`
+ * until the stack dies (verified — a native stack overflow with 500+ frames, not a Kotlin
+ * exception). Glass is only legal on surfaces that are siblings *above* the recorded
+ * container, which is exactly what the navigation bar is.
  */
 @Composable
 fun LwqFab(

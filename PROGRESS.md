@@ -5,6 +5,45 @@
 
 ---
 
+## 2026-11-24 · 第 38 轮｜玻璃的边界：三条路都被证伪，代码全部回滚
+
+继续玻璃。这一轮没有新增视觉特性——**三个方向各试了一次，全部证伪并回滚**。产出是三条带证据的否定结论，其中第一条修正了一个会让人反复踩的架构假设。
+
+**试了什么、为什么不行**
+
+1. **把玻璃扩到页面内的表面（FAB、卡片）→ 直接崩 native。**
+   `Modifier.lwqGlassSource` 把整个内容 `Row` 录进 `GraphicsLayer`，FAB 就在这个 `Row` 里面。让 FAB 采样同一个 backdrop，等于**让被录制的图层包含它自己的采样者**，HWUI 的 `RenderNode::prepareTreeImpl` 与 `SkiaDisplayList::prepareListAndChildren` 交替递归，一直到栈耗尽：500+ 帧的 native 栈溢出，不是 Kotlin 异常，`logcat -b crash` 里只有 tombstone。
+   **结论：玻璃表面必须是被录制容器的兄弟节点、绘制在它之上**——底栏胶囊与球正是这个位置，页面内的浮层永远不是。已回滚，回滚后装机确认前台正常、无新崩溃。
+
+2. **胶囊随按压鼓胀（band 12→20dp）→ 深浅两色都不可测。**
+   拖动时把胶囊的折射带加宽 8dp。逐像素对比拖动前后同一区域：深色平均差 0.04/255、最大 1.0；浅色平均差 0.08/255、最大 1.0，超过阈值 6 的像素 **0 个**（12375 个采样点）。
+   根因比"对比度低"更具体：**加宽 band 只改变"哪些像素被搬动"，不改变"搬的是什么"**。胶囊右半背后是平整的卡片——搬一片白还是白，搬一片黑还是黑。球能看见，是因为它恰好压在"Task Alpha"那行字上。
+   **结论：折射需要 backdrop 里有空间频率，光加宽 band 没用。** 已回滚，代码里留了这条结论的注释，防止以后有人再试一遍。
+
+3. **量帧耗时 → 这台 ROM 不向 adb 暴露逐帧统计。**
+   第 36 轮已知 `dumpsys gfxinfo` 是 `Total frames rendered: 0`、`framestats` 空表。这轮补试 `dumpsys SurfaceFlinger --latency`：无论静止、滚动设置页、还是先 `--latency-clear` 再滚，返回都只有**一行 `8333331`**（120Hz 的刷新周期），没有帧时间戳。三条路（`gfxinfo`、`gfxinfo framestats`、`SurfaceFlinger --latency`）全部无数据。
+   **结论：要量化只能上 Perfetto + trace_processor，或高速摄像。** 顺便得到一条有用的事实：这块屏是 120Hz（8.33ms），但应用跑在 60Hz 的帧节奏上。
+
+**产物**
+
+- `core/designsystem/.../components/LwqFab.kt`：KDoc 增加「它是玻璃表面，而且不可能是」一段，写明自引用崩溃的现象与原因（代码本身与第 37 轮一致）
+- `core/designsystem/.../navigation/LwqFloatingNavBar.kt`：`CapsuleLens` 的 KDoc 记下"press ramp 试过并移除"及实测数据
+- 其余改动（CompositionLocal、FAB 玻璃化、按压鼓胀）**全部回滚**，`git diff` 只剩这两处注释
+
+**怎么验的**
+
+- 崩溃：装机 → `am start` → 前台变成 launcher、截图是桌面 → `logcat -b crash` 读到 500+ 帧的 `prepareTreeImpl` 递归。回滚后重新装机：`topResumedActivity` 回到 `.MainActivity`、crash buffer 无新增。
+- 鼓胀：`wm size 1120x1100` 压矮让内容穿过底栏，分别抓"静止"与"拖动中"两帧（按住期间截图），逐像素统计胶囊右半（x 620–950、y 860–1010，避开球）。
+- 帧数据：三条命令各试两次（静止 / 滚动中），结果一致。
+
+**遗留**
+
+- 玻璃的可见扩展到此为止：底栏胶囊 + 球是**唯一**合法位置。要再扩，必须先改变 source 的粒度（例如把 `LwqGlassSource` 挂到比页面更小的容器上，让浮层成为它的兄弟），那是一条独立的、有风险的重构，需要先做一次小实验确认嵌套 backdrop 不自引用。
+- 重力感应高光仍卡在验证（见第 37 轮）。
+- 帧耗时仍未量测（本轮确认 adb 侧拿不到，需 Perfetto）。
+
+---
+
 ## 2026-11-24 · 第 37 轮｜球按速度拉伸、松手带惯性滑行
 
 继续玻璃。剩下三项里做了两项（速度拉伸、fling 惯性），第三项**重力感应高光本轮不做**——原因在最后一节，不是偷懒。

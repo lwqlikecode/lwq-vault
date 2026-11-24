@@ -151,6 +151,21 @@ class XxxFeature : FeatureEntry {
 3. **首帧 `drawBackdrop` 什么都不画**：`LayerBackdrop.drawBackdrop` 拿不到 `layerCoordinates` 就 `return`。所以每个玻璃表面底下都必须有一层不透明兜底，不能图省事传 `Color.Transparent`，否则会透明裸露一瞬。
 4. 同一份 backdrop 上挂多个表面是允许的（胶囊 + 球各一个），但 **tint 必须拉开差距**，否则两个表面糊成一片——详见 3.1「浮动底栏为什么自绘」。
 
+### 玻璃只能挂在"被录制容器的兄弟位置"（第 38 轮证伪得到）
+
+这条是**硬约束**，违反它不是渲染出错，是**进程崩溃**：
+
+`lwqGlassSource` 把整个内容容器录进一个 `GraphicsLayer`；容器**内部**的任何表面如果采样同一份 backdrop，等于让被录制的图层包含它自己的采样者。HWUI 的 `RenderNode::prepareTreeImpl` 与 `SkiaDisplayList::prepareListAndChildren` 会交替递归，直到 native 栈耗尽——实测 500+ 帧的 tombstone，**不是可捕获的 Kotlin 异常**，`am start` 后前台直接掉回 launcher。
+
+| 目标 | 位置 | 可行性 |
+|---|---|---|
+| 浮动底栏胶囊、球 | 内容 `Row` 的兄弟，绘制在其之上 | ✅ 唯二合法位置 |
+| FAB / 卡片 | 内容 `Row` 内部 | ❌ 自引用崩溃 |
+| `LwqDialogSheet` | 独立 Window | ❌ 跨窗口，主窗口的 layer 不在它的绘制树里 |
+| `Attached` 底栏 | 内容不穿过它 | ⚠️ 能挂但没采样对象，与纯色无差别 |
+
+要在页面内做玻璃，唯一出路是**把 source 挂到比页面更小的容器**（例如列表本身），让浮层成为它的兄弟。那需要先验证嵌套 backdrop 不自引用，属于独立重构。
+
 `0.9.5-beta` 把 `highlight/*`、`RuntimeShaderCache`、`sensor/DeviceTilt` 整体拆去了 `miuix-glass`（beta-only）。要玻璃高光就得留在 0.9.4——这是不引入 beta 的硬理由，不只是版本号洁癖。
 
 ### 折射透镜（`glass/LwqLens.kt`）
@@ -383,7 +398,7 @@ LwqNavigationBar · LwqNavigationRail
 ## 5. 当前已知缺陷
 
 1. ~~状态栏图标颜色与浅色背景冲突~~ —— S4 已修：`ApplySystemBarAppearance` 用 `tokens.colors.isLight` 设置 `isAppearanceLightStatusBars/NavigationBars`。
-2. 液态玻璃只接了悬浮底栏。`Attached` 底栏 / Dialog 浮层 / 卡片都没接；API 26–32 的降级只有代码兜底、无对应设备可验；模糊开启时每帧录制整个内容层，滚动流畅度未量化（第 36 轮试过 `dumpsys gfxinfo`，此设备取不到帧数据：`Total frames rendered: 0`、`framestats` 空表）。折射**已挂到球与胶囊**，内阴影与 Vibrancy 也已接（第 34–36 轮，见 3.1「折射透镜」与「厚度与鲜度」），色散实测后默认关闭；按速度的拉伸与 fling 惯性见 3.1「速度与惯性」（第 37 轮）。剩余：重力感应高光未接——**卡在验证上，不是实现上**：库只暴露 `rememberTiltLight()`，它内部 `rememberDeviceTilt()` 订阅真实重力传感器，`LightSource` 构造私有（只有 `copy` 公开），没有可注入 `DeviceTilt` 的入口，倾斜时光斑动不动只能靠物理晃动设备判断，自动化做不到。
+2. 液态玻璃只接了悬浮底栏——**而且只能接在这里**（第 38 轮证伪：页面内表面自引用崩溃、Dialog 跨窗口、Attached 无采样对象，见 3.1「玻璃只能挂在"被录制容器的兄弟位置"」）。API 26–32 的降级只有代码兜底、无对应设备可验；模糊开启时每帧录制整个内容层，滚动流畅度未量化——**adb 侧三条采帧路在这台 ROM 上全断**（`gfxinfo` 空表、`gfxinfo framestats` 无数据、`SurfaceFlinger --latency` 只回一行刷新周期），要量化只能上 Perfetto。折射**已挂到球与胶囊**，内阴影与 Vibrancy 也已接（第 34–36 轮，见 3.1「折射透镜」与「厚度与鲜度」），色散实测后默认关闭；按速度的拉伸与 fling 惯性见 3.1「速度与惯性」（第 37 轮）。剩余：重力感应高光未接——**卡在验证上，不是实现上**：库只暴露 `rememberTiltLight()`，它内部 `rememberDeviceTilt()` 订阅真实重力传感器，`LightSource` 构造私有（只有 `copy` 公开），没有可注入 `DeviceTilt` 的入口，倾斜时光斑动不动只能靠物理晃动设备判断，自动化做不到。
 3. ~~`LwqButton` 建而未用~~ —— 第 29 轮起用于编辑浮层的保存按钮与详情页操作。
 4. `featureRegistry` 仍然手写，未接 DI。
 5. `LwqSettingsStore` 是进程级单例 + SharedPreferences，没有 ViewModel 隔离，也尚未与其他设置项统一。`LwqDatabase.get()` 与 `taskRepository(context)` 同样是无 DI 的单例，S6 一起换掉。
