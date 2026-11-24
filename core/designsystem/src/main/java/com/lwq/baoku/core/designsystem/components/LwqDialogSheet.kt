@@ -1,5 +1,6 @@
 package com.lwq.baoku.core.designsystem.components
 
+import android.view.WindowManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -64,7 +65,16 @@ fun LwqDialogSheet(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
+            // **Do not set this to false.** It makes the window edge-to-edge and leaves
+            // `imePadding()` to lift the card — which on this ROM broke touch *entirely* while
+            // the keyboard was up: not just the buttons, the scrim stopped responding too
+            // (verified by tapping the scrim: the sheet did not dismiss). The whole dialog
+            // window stopped receiving taps, so from the user's side "保存" simply did nothing
+            // until they closed the keyboard.
+            //
+            // Letting the platform resize the window instead, and leaving the insets
+            // un-consumed, is the combination that works.
+            decorFitsSystemWindows = true,
         ),
     ) {
         // The dialog owns its own window, so the activity's bar appearance no longer
@@ -78,6 +88,10 @@ fun LwqDialogSheet(
             // closed. The scrim below is the only dim this app wants, so turn the
             // platform's off entirely.
             dialogWindow.setDimAmount(0f)
+            // Resize rather than pan: a panning window slides the whole card up and leaves the
+            // area behind it stale, and on this ROM the edge-to-edge variant lost touch
+            // altogether. Resize keeps the window's touch surface in step with what is drawn.
+            dialogWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             WindowCompat.getInsetsController(dialogWindow, view).apply {
                 isAppearanceLightStatusBars = tokens.colors.isLight
                 isAppearanceLightNavigationBars = tokens.colors.isLight

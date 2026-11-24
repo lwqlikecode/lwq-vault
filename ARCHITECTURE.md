@@ -417,7 +417,7 @@ LwqNavigationBar · LwqNavigationRail
 8. ~~截止时间没有日历选择器~~ —— 第 41 轮已修：`LwqMonthGrid`（可内联的月历）+ `LwqDatePickerSheet`（加 Dialog 外壳）。顺带拆掉了"远期日期显示成今天"的根因：状态从 `DueChoice` 四值枚举改成 `dueDate: LocalDate?`，快捷 chip 只是给它赋值，远期日期在 chips 里多一个只读项、摘要行如实显示。
 9. ~~双栏模式下删掉被选中的条目，右侧停在"这条待办不存在"~~ —— 第 41 轮已修：`TaskDetailContent` 新增 `onDeleted`，两栏传 `{ selectedId = null }`，单栏回落到 `onBack`。
 10. ~~搜索没有防抖~~ —— 第 41 轮已加 220ms（清空时不等待）。**没有量化证据**：adb 的定时精度与截图延迟分辨不出 220ms 的差别。
-11. **键盘弹出时，`LwqDialogSheet` 内部的所有点击都会失效。** 第 41 轮实测：编辑器里输入标题后（键盘在屏），点「保存」两次无反应、点「无截止」chip 也无反应；按一次 BACK 收起键盘后同样的按钮立刻生效。dump 报的 bounds 与点击坐标一致，所以不是坐标问题——是 Compose Dialog 在 IME 弹出后触摸区域与绘制不同步。**用户影响**：输入完标题想直接点保存，点不动。候选修法：`DialogProperties(decorFitsSystemWindows = false)` 配合显式 offset，替掉现在的 `imePadding()`。
+11. ~~键盘弹出时 `LwqDialogSheet` 内的点击全部失效~~ —— **第 42 轮已修**。根因：`DialogProperties(decorFitsSystemWindows = false)` 让窗口 edge-to-edge、靠 `imePadding()` 抬起卡片，在这台 ROM 上键盘一弹**整个窗口的触摸面就和绘制脱节**（判定方法：键盘在屏时点蒙层，连它都不响应 → 窗口级问题，不是控件级）。修法是让平台 resize 窗口：`decorFitsSystemWindows = true` + `dialogWindow.setSoftInputMode(SOFT_INPUT_ADJUST_RESIZE)`。**代价**：窗口不再覆盖状态栏，蒙层少了顶部约 70px（深色看不出，浅色是顶层一条亮带；实测状态栏区域仍是页面原色 `#F7F7F7`，未被压暗）。**不要把它改回 false**——那会静默地把所有浮层的点击重新弄坏。
 12. `LwqTextField` 用的是 `BasicTextField` 的旧重载，编译期有 deprecation 警告；迁移到 `TextFieldState` 会牵动编辑器全部状态管理，留到需要 IME 组合输入优化时再做。
 
 ## 5. 构建

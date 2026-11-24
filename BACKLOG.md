@@ -340,7 +340,7 @@ Medium / Expanded 用的是竖排 Rail，四个格子本来就不构成问题。
   - [x] ~~截止时间的日历选择器~~ —— `LwqMonthGrid` 内联月历；远期日期不再冒充"今天"，实测 28 号存成"4天后"。
   - [x] ~~双栏模式下删掉选中条目后清空右侧选择~~ —— `onDeleted` 回调；实测右侧变回「选一条待办」。
   - [x] ~~搜索防抖~~ —— 220ms，清空不等待。**没有量化证据**（adb 定时精度不足）。
-  - [ ] **从四项里新发现的一条**：键盘弹出时 `LwqDialogSheet` 内点击全部失效（详 ARCHITECTURE 缺陷 11）。这是真实可用性问题，需要单独一轮研究。
+  - [x] ~~从四项里新发现的一条：键盘弹出时 `LwqDialogSheet` 内点击全部失效~~ —— **第 42 轮已修**（`decorFitsSystemWindows = true` + `SOFT_INPUT_ADJUST_RESIZE`）。代价是蒙层不再覆盖状态栏的 70px，深色看不出、浅色一条亮带，取舍已写进 ARCHITECTURE 缺陷 11。
 - **M3**：提醒（精确闹钟 / 通知动作 / RRULE）——`reminderAt`、`rrule` 字段已入库，无任何 UI
 - **M4**：日历工具（月/日视图 + CalendarContract 单向写入）——它是工具箱里的第一个正式工具，落地顺序上跟随工具箱
 - **M5**：WebDAV 同步（`core:sync` 仍是空壳）

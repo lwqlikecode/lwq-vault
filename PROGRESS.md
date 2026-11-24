@@ -5,6 +5,59 @@
 
 ---
 
+## 2026-11-24 · 第 42 轮｜修 LwqDialogSheet 的键盘触摸失效
+
+第 41 轮发现的缺陷 11：键盘弹出时浮层里的点击全部失效。这轮把它定位并修掉——改动只有一行属性，但定位过程值得记。
+
+**怎么定位的（没有靠猜）**
+
+按"窗口级还是控件级"分叉，用一个实验判定：键盘弹出时点**蒙层**（浮层外的遮罩），如果连它都不响应，说明整个 Dialog 窗口收不到触摸；如果它响应了，问题才在卡片内的控件。
+
+第一次实验（在 `decorFitsSystemWindows = false` 下）：点蒙层顶部，**浮层没有关闭** → 窗口级。到这一步就排除了"按钮命中失败""某个组件有问题"这类猜测。
+
+**根因与修法**
+
+`DialogProperties(decorFitsSystemWindows = false)` 让 Dialog 窗口 edge-to-edge，全靠 `Modifier.imePadding()` 把卡片抬起来。在这台 ROM 上，键盘一弹，**整个窗口的触摸面就和绘制脱节**——不是局部，是全部。
+
+改成让平台自己 resize：
+
+```kotlin
+properties = DialogProperties(
+    usePlatformDefaultWidth = false,
+    decorFitsSystemWindows = true,   // 原来是 false
+)
+// 并在拿到窗口后
+dialogWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+```
+
+窗口缩小 → `imePadding()` 此时读到 0（无害），`windowInsetsPadding(navigationBars)` 同理；两处保留，是为了将来若有人再改回 edge-to-edge 时不至于静默失效。
+
+**验证**
+
+- 深色：键盘在屏时点「保存」→ `KbTest` 出现在列表（修复前同样操作连点两次无反应）。
+- 浅色：同样操作 → `LightTest` 出现在列表。
+- 其他浮层（Center 位置的 `LwqSelectRow` 下拉）位置与外观正常。**这是容器级修复，编辑/下拉/删除确认一起受益**——之前只有编辑器暴露了它，因为只有它有输入框。
+
+**代价（已确认，不是猜测）**
+
+`decorFitsSystemWindows = true` 意味着 Dialog 窗口从状态栏下方开始，所以**蒙层不再覆盖状态栏那 70px**。像素采样：浅色 + 键盘态下，状态栏区域是 `#F7F7F7`（页面背景原色，未被 34% 黑压暗），而蒙层覆盖处应为 `#A3A3A3` 一档。
+
+- 深色主题：看不出来（两者都接近黑）。
+- 浅色主题：顶部一条亮带，可见但不刺眼。
+
+取舍明确：主流程点不动 vs 顶部 70px 不变暗，选前者。这是标准 Android Dialog 行为，不是本项目独有的怪状。
+
+**产物**
+
+- `core/designsystem/.../components/LwqDialogSheet.kt`：`decorFitsSystemWindows` 改 true、窗口加 `SOFT_INPUT_ADJUST_RESIZE`、注释写清为什么不能改回去
+
+**遗留**
+
+- 蒙层不覆盖状态栏（见上）。若要两全，需要重新夺回 edge-to-edge 同时保住触摸——候选是 `FLAG_LAYOUT_NO_LIMITS` 或改用 `ComposeView` 上的 `AndroidDialog`，都得再验一次触摸，风险大于收益，暂不做。
+- 设备上又多了两条测试任务（`KbTest`、`LightTest`）。
+
+---
+
 ## 2026-11-24 · 第 41 轮｜M2 收尾四项：边缘滚动、日期选择器、双栏清选择、搜索防抖
 
 ARCHITECTURE 缺陷清单里挂着的 7–10 条，一次做完，真机逐条验过。
