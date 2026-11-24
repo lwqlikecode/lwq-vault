@@ -37,3 +37,7 @@ Thumbs.db
 # part of the source.
 .shots/
 .jstack.txt
+
+# Commit messages are written to a file so the shell does not mangle Chinese
+# arguments; the file itself never belongs in the repo.
+.commit-msg.txt
