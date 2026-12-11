@@ -42,6 +42,7 @@ dependencies {
 
     implementation(project(":feature:tasks"))
     implementation(project(":feature:calendar"))
+    implementation(project(":feature:corpus"))
     implementation(project(":feature:toolbox"))
     implementation(project(":feature:settings"))
 

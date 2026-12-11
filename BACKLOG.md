@@ -31,7 +31,7 @@
 
 **为什么搁置**：设备当前既没插线也没开无线调试（`adb devices` 只有手机 `9f0b9bce`，`adb mdns services` 无广播）。这一步只能人工把设备连上，没有替代路径。
 
-**搁置期间的可信度**：`Expanded` 双栏是在手机上用 `wm size 3200x2436` 造出 ≥1000dp 宽度验的——布局、Rail、选中联动、右侧详情都正常。没验到的是**真实平板的物理特性**：大屏下的字号与留白比例、SDK 36 上液态玻璃是否同样工作、横竖屏切换。
+**搁置期间的可信度**：`Expanded` 双栏是在手机上用 `wm size 3200x2436` 造出 ≥1000dp 宽度验的——布局、Rail、选中联动、右侧详情都正常。第 49 轮又把三档复核了一遍（Compact 物理 1120×2436 / 480dpi；Medium 用 `wm size 1920×2436` 模拟 640dp；Expanded 用 `3200×2436` 模拟 1066dp），**三档都还是手机模拟，不是平板**。没验到的是**真实平板的物理特性**：大屏下的字号与留白比例、SDK 36 上液态玻璃是否同样工作、横竖屏切换、折叠/展开与多窗口。
 
 **恢复条件**：平板连上 adb（开发者选项里需手动开「USB 安装」）。
 
@@ -41,7 +41,7 @@
 
 ## 3. 待办导入导出 —— **已落地（第 30 轮）**
 
-**为什么**：现在数据只活在这台设备的 `lwq-vault.db` 里。卸载重装、换机、或者只是想让 YG 在电脑上看看，都没有出口。WebDAV 同步（M5）解决的是"多端持续同步"，但它不能替代"我就要一个文件"。
+**为什么**：现在数据只活在这台设备的 `lwq-vault.db` 里。卸载重装、换机、或者只是想让 YG 在电脑上看看，都没有出口。WebDAV 同步（M5）解决的是"多端手动合并"，但它不能替代"我就要一个文件"。
 
 **范围**
 
@@ -66,7 +66,7 @@
 }
 ```
 
-**入口**：设置页新增「数据」分组（导入 / 导出两行）。放在设置而不是待办页，因为这是全局数据操作，跟当前列表/筛选无关。
+**入口**：设置 →「导入导出」二级页（第 51 轮由首页「数据」分组平铺迁入）。放在设置而不是待办页，因为这是全局数据操作，跟当前列表/筛选无关。
 
 **怎么算做完**：真机上导出一个含 3 条任务的文件 → 清空数据 → 导入 → 三条都回来且顺序一致；同一个文件再导入一次 → 全部被去重跳过；导入一个手工改坏的文件 → 有明确错误提示而不是崩溃。
 
@@ -74,9 +74,9 @@
 
 **剩余**
 
-- [ ] 冲突策略在 M5 同步接入后重新审视：那时导入应该走与同步同一套合并逻辑，而不是现在的"跳过重复"
+- [ ] 手动导入仍按 `(title, dueAt)` 跳过重复，没有复用 M5 的 `syncId` 全字段合并；是否统一两套语义需要单独评审，本轮 WebDAV 切片没有顺手改变既有导入行为
 - [ ] 导出不含 `sortOrder`（导入时按到达顺序重新分配）；要"原样恢复顺序"就得把它加进格式并升 `version`
-- [ ] 没有自动备份，只能手动导出。真正的兜底要么等 M5 同步，要么加一个定期写入固定 SAF 目录的机制
+- [ ] 没有自动备份，只能手动导出或手动触发 M5 WebDAV 同步；自动兜底仍需要定期写入固定 SAF 目录或后台同步机制
 - [ ] 去重键是 (标题, 截止时间)，对"改了标题的同一件事"无能为力——文件名/内容哈希都不是更好的选择，这条需要真实的用户冲突数据才能定
 
 ---
@@ -256,7 +256,9 @@ featureRegistry = listOf(
 
 **UI**
 
-工具箱列表用 **2 列网格**（`LwqCard` + 图标 + 标题 + 描述）。不用列表——列表读起来像设置页，网格才像工具箱；工具少时两列也不会显得空。
+工具箱列表用**宽度自适应网格**（第 48 轮起 `GridCells.Adaptive(minSize = 160.dp)`；`LwqCard` + 图标 + 标题 + 描述）：Compact 通常仍是两列，宽屏按可用宽度增列，不把两张卡拉成超宽块。不用列表——列表读起来像设置页，网格才像工具箱；工具少时两列也不会显得空。
+
+卡片统一骨架并等高：40dp 图标容器（`primaryContainer` 底 + `shapes.medium` 圆角，内嵌 24dp `primary` 图标）、单行标题（16sp / `SemiBold`，溢出省略）、两行描述（12sp / `textSecondary`、`lineHeight = 18.sp`、`minLines = 2` / `maxLines = 2`、溢出省略）。不写死卡高——等高来自每张卡相同的行数，字体放大时按行高自然长高；`LwqText` 为此新增可选 `minLines: Int = 1`，默认值保持旧行为。
 
 工具进去之后自己画标题栏，工具箱**不提供统一 AppBar**：日历那种顶部要放月份切换器的工具，跟容器提供的固定标题栏必然打架。
 
@@ -318,15 +320,17 @@ Medium / Expanded 用的是竖排 Rail，四个格子本来就不构成问题。
 
 1. ✅ 主栏变成「待办 · 日历 · 工具箱 · 设置」，工具箱排在第三格（tab 中心 176 / 432 / 688 / 944）。
 2. ✅ 工具箱网格里能看到日历，点进去可用；它和主栏那个日历 tab 渲染同一个 `CalendarScreen`。
-3. ⚠️ **"第二个工具"仍然没加**：扩展成本还是推理（一个 `ToolEntry` + 一行 registry）。第 43 轮能证到的是更弱但同向的一条——日历**自己长出二级页**（`toolbox/calendar/day/{date}`）时，`:feature:toolbox` 与 `:app` 的 `toolEntries` 一行没改。真正要证"加一个工具只花一行"，得等下一个真工具，别为空证而塞一个假工具。
+3. ✅ **"第二个工具"已实测**（第 46 轮，M7 语料库）：新增 `:feature:corpus` 后，`:feature:toolbox` 与 `:feature:calendar` **一行没改**，工具箱网格自动变成 2 个、入口可用。⚠️ **当时写的"返回正常"只覆盖了系统返回手势与路由栈能退回网格，页面里并没有可见的返回键**——工具首页没有明确的页内返回入口，此前只能依赖系统 BACK 或底栏切换，第 47 轮已按 YG 拍板补齐（见下第 7 条）。实测的完整成本是：新模块 + `settings.gradle.kts` 一行 `include` + `app/build.gradle.kts` 一行 `implementation` + `BaokuApp.kt` 的 `toolEntries` 加一项——**比原话「只花一行」多出两行构建脚本**，别再把这两行漏算进扩展成本。至于新表、`Migration(1, 2)` 与仓库，那是语料库这个功能自己的数据需求，与工具箱机制无关。
 4. ✅ **工具的 `immersiveRoutes` 已实测**（第 43 轮）：日历日视图两条入口都声明了沉浸路由，`toolbox/calendar/day/{date}` 进入后底栏确实隐藏。**过程中发现这条链路此前是死代码**：`:app` 拿折叠后的 `currentId`（`toolbox`）去比集合，永远不命中，已改用原始 route——详见 ARCHITECTURE 3.2。
 5. ✅ 两皮肤 × Compact/Medium/Expanded 都不错位；Expanded 下不分栏（留 TODO 等真实平板数据）。
 6. ✅ 撤主栏日历 tab 这件事没做，等 YG 再定。
+7. ✅ **工具首页的可见返回键**（第 47 轮，YG 拍板定"软件交互的基本逻辑"）：上面第 3 条那句"返回正常"其实只有系统返回手势——工具首页没有明确的页内返回入口，此前只能依赖系统 BACK 或底栏切换。本轮把「工具首页默认沉浸」做进 `ToolEntry` 契约（默认 `immersiveRoutes = setOf(toolRoute(id))`），并在工具箱入口的日历与语料库标题行左侧补 `contentDescription = "返回"` 的按钮、`onClick` 走 `popBackStack()`；一级页（待办 / 主栏日历 / 工具箱网格 / 设置）仍然不画页内返回键。语义由 `:feature:calendar` 的 `CalendarPageHierarchyContractTest` 与 `:feature:corpus` 的 `CorpusToolRouteContractTest` 钉住，详见 ARCHITECTURE 3.2。**真机已验**（2026-11-25，serial `9f0b9bce`，Android 17 / HyperOS 4，APK SHA256 `AEB8E7CA63D0CB68DAF4782F98A83B602738DE33C78E21BFEE1725D0C86D0DB5`）：Compact 下，工具箱网格与主栏日历这两个一级页**没有** `contentDescription="返回"` 节点、底栏四项可见；从网格点语料库与日历，两者标题行左侧出现「返回」（语料库按钮 `[75,215][141,281]`、标题 `[192,195][435,301]`，两者不相交；工具箱日历按钮 `[75,215][141,281]`、标题 `[192,195][354,301]`、「今天」`[952,221][1036,276]`，三者互不相交），底栏消失；语料库内点返回与按系统 BACK 都回网格；工具箱日历进日视图后按系统 BACK 回月视图（仍有返回），再点返回回网格，另一条「再进日历后直接按系统 BACK」也回网格；主栏日历进日视图点返回回主栏日历，返回键消失、底栏恢复。新增语料编辑器自动聚焦正文，系统返回按「键盘先退、浮层再退、页面最后退」逐级消费，浮层收起后仍在语料页。待办 8 项、语料 0 条与安装前一致，`logcat -b crash` 全程 0 行。**Medium / Expanded 的 Rail 布局本轮未在真机复验**，代码未改。
+8. ✅ **工具箱卡片统一排版 + 自适应网格**（第 48 轮，契约见 ARCHITECTURE 3.0）：旧卡因描述自然行数不同而高矮不一（约 115dp 与 99dp），现统一为 40dp `primaryContainer` 圆角图标容器 + 16sp 单行省略标题 + 12sp/18sp 两行描述，不写死卡高（等高来自相同的行数，字体缩放时按行高扩展）；网格 `GridCells.Fixed(2)` → `GridCells.Adaptive(minSize = 160.dp)`，`LwqText` 新增默认 `minLines = 1`，inset / padding / 点击 / 导航 / `ToolEntry` 抽象均未动。**真机已验**（2026-11-25，serial `9f0b9bce`，Android 17 / HyperOS 4，APK SHA256 `C8A9B2D7417C1B1F3CF97185665804ED5AE705730A819BC28303B1AB52ED2D13`）：Compact 下 Miuix 两卡 `[42,336][545,642]` / `[575,336][1078,642]`，Material3 逐像素相同，均 503×306px = 167.7×102dp；Medium `[270,336][786,642]` / `[816,336][1332,642]`（516×306px = 172×102dp，3 列容量、第 3 槽空）、Expanded `[270,336][824,642]` / `[854,336][1408,642]`（554×306px ≈ 184.7×102dp，5 列容量）——**Medium / Expanded 是手机 `wm size` 模拟，仍无真实平板数据**。三档卡高一致（102dp），Rail 与底栏按档位正确，两卡点击 → 工具 → 返回均回网格；单测 139 例 0 失败，`:core:designsystem:lintDebug :feature:toolbox:lintDebug` 通过（toolbox 0 issues）。
 
 **落地结果（第 40 轮）**
 
 - `:core:feature-api/ToolEntry.kt`：契约 + `ToolboxRoute` 常量 + `toolRoute(id)` 构造器（前缀强制）。
-- `:feature:toolbox`：`ToolboxFeature(tools)` 只依赖 `:core:feature-api`，2 列网格，`immersiveRoutes` 自动聚合。
+- `:feature:toolbox`：`ToolboxFeature(tools)` 只依赖 `:core:feature-api`，网格列数按宽度自适应（第 48 轮起 `GridCells.Adaptive(minSize = 160.dp)`，Compact 通常两列、宽屏增列），卡片统一骨架与省略策略（第 48 轮），`immersiveRoutes` 自动聚合。
 - `:feature:calendar`：新增 `CalendarTool`，与 `CalendarFeature` 并存。
 - `:app`：`toolEntries` 装配 + 四项 `featureRegistry`；**`toolbox/*` 路由在算 `currentId` 时折回 `toolbox`**（否则进工具页后四个 tab 全不选中、球跳回第一格）。
 - 实际成本与预估接近：契约 60 行、toolbox 模块约 180 行、日历 25 行、`app` 20 行。
@@ -341,15 +345,25 @@ Medium / Expanded 用的是竖排 Rail，四个格子本来就不构成问题。
   - [x] ~~双栏模式下删掉选中条目后清空右侧选择~~ —— `onDeleted` 回调；实测右侧变回「选一条待办」。
   - [x] ~~搜索防抖~~ —— 220ms，清空不等待。**没有量化证据**（adb 定时精度不足）。
   - [x] ~~从四项里新发现的一条：键盘弹出时 `LwqDialogSheet` 内点击全部失效~~ —— **第 42 轮已修**（`decorFitsSystemWindows = true` + `SOFT_INPUT_ADJUST_RESIZE`）。代价是蒙层不再覆盖状态栏的 70px，深色看不出、浅色一条亮带，取舍已写进 ARCHITECTURE 缺陷 11。
-- **M3**：提醒（精确闹钟 / 通知动作 / RRULE）——`reminderAt`、`rrule` 字段已入库，无任何 UI
+- **M3**：提醒（精确闹钟 / 通知动作 / RRULE）—— **真机闭环（第 44 轮）**：A–K 验收矩阵九条 VERIFIED、两条 UNVERIFIED（见第 7 节），重复任务同行推进、过去提醒不补发不降级；遗留的是平台限制（`MY_PACKAGE_REPLACED` 被拒、折叠态通知不渲染 action）。
 - ~~**M4**：日历工具~~ —— **已完成（第 43 轮）**：月视图（周一起始、有任务的日子打点、今天高亮）+ 日视图（沉浸二级页，两条入口各自的 route）+ 系统日历单向写入（权限流、可写日历选择、幂等 upsert、四类结果）。剩余项在下面单列。
-  - [ ] **日视图点任务不能跳待办详情**：要跳就得让 `:feature:calendar` 认识 `tasks/detail/{id}`，而 feature 之间不许互相依赖。两条路——在 `:core:feature-api` 加一份共享 route 常量（谁都可以 navigate，但契约里就多了"待办"这个概念），或维持只读。选哪条要等"日历里的任务点开看一看"这个真实需求出现。
-  - [ ] **已完成的任务不进月视图**：`observeDueBetween` 与列表一致只查未完成。若要做"这天做完了几件"，得给 DAO 加一个包含 `doneAt` 的查询，并在网格上用第二种点表示。
-  - [ ] **没有撤回/删除入口**：应用侧不删系统日历里的事件。用户在系统日历里删掉后，下次写入会当"已消失"重建一条（这是故意的），但想"从系统日历里清掉我的待办"就没有办法。要做就得存 eventId 并提供逐条删除。
-  - [ ] **`reminderAt` / `rrule` 没有映射到 `HAS_ALARM` / `RRULE`**：等 M3 定了提醒语义再补，否则会写出一堆系统会自己响铃的事件。
-  - [ ] **多日历写同一任务**：映射是 `taskId -> eventId`（一对一），先写 A 日历再写 B 会更新 A 的那条（`updateEvent` 不带 `CALENDAR_ID`，事件不会搬家）。要让用户换日历就得删旧建新，目前没做。
-- **M5**：WebDAV 同步（`core:sync` 仍是空壳）
+  - [x] ~~**日视图点任务不能跳待办详情**~~ —— **第 45 轮已闭环**：`:core:feature-api` 的 `taskDetailRoute(id)` 落地，两个入口都跳 `tasks/detail/{taskId}`，`:feature:calendar` 仍不依赖 `:feature:tasks`。跨 feature 跳转是 route 契约，不是模块依赖。
+  - [x] ~~**已完成的任务不进月视图**~~ —— **第 45 轮已闭环**：新增 `observeDueBetweenIncludingDone`（与 open-only 的 `observeDueBetween` 并列，Today/列表语义不变），月视图改用它，网点分红/双色（open 在前，done 用主色 35% 透明度）。
+  - [x] ~~**没有撤回/删除入口**~~ —— 已由 `CalendarSyncSheet` 的「移除本月 N 条」+ `CalendarSync.revoke` 覆盖；M4 起移除集合是**含已完成任务的全集**（`revokeTaskIds`），所以"完成后撤回不了"这个缺口已消失。跨日历、按任务计数、失败留链、provider 兜底四类行为在 `CalendarSyncRevokeTest` 里有 12 例。
+  - [ ] **撤回只有"整月批量"，没有单条**：`revoke(taskIds)` 的入口是浮层里的本月一次性动作，用户想撤掉**某一条**任务在系统日历里的事件，做不到；任务被删除时也**不会自动撤回**它的事件，只能等下一次手动移除整月。要补就得让删除链路拿到 eventId 并触发单条 revoke——这里有个顺序问题：删除是软删，撤回是跨进程 provider 写，失败时用户已经看不见那条任务了。
+  - [x] ~~**`reminderAt` / `rrule` 没有映射到 `HAS_ALARM` / `RRULE`**~~ —— **第 45 轮已闭环**（`rrule` 部分）：`rrule` 原样复制到 `RRULE` + `DURATION`、清 `DTEND`，移除规则时反向恢复。`HAS_ALARM` 恒 0、永不写 Reminders——提醒走应用自己的通知链路。`reminderAt` 仍不映射，这是刻意的。
+  - [x] ~~**多日历写同一任务**~~ —— **第 45 轮已闭环**：映射升级为 `(calendarId, taskId) -> eventId` 复合键，`linkedEvents()` 改逐行返回、`locateEvent` 回答事件落在哪个日历，同一任务在多个日历里各留一条事件。旧键（纯数字 key）只有读到真实 `CALENDAR_ID` 才迁移，读不到就保留旧键并中止该任务的写入。
+- **M5**：手动 WebDAV 待办同步 —— **本地垂直切片已落地（第 52 轮）**：范围只有 task（含完成行与 `deletedAt` 墓碑），单个完整 HTTPS 文件 URL 上手动保存 / 测试连接 / 同步，支持三种冲突策略、ETag 条件写、Keystore 密码加密与 Room v3 可空 `syncId` 唯一索引；语料、系统日历、后台定时、多账号、增量游标、E2EE、PROPFIND/MKCOL 均不在本轮。**未上机测试**。
 - **M6**：设置完善、迁移到 DataStore
+- **M7 语料库** —— **已实现（第 46 轮由「历史剪贴板」改向，YG 拍板）**
+  - **为什么**：原计划是「历史剪贴板」，即自动记住每次复制。真机探针证明这条路在普通应用形态下不存在（见下「探针结论」），于是改为**用户自己往里写的语料收藏库**——一条条存下想留住的句子，需要时再复制出去。
+  - **探针结论（四轮真机，Android 17 / HyperOS 4）**：`addPrimaryClipChangedListener` 在应用失去焦点后**一次都不会被调用**——系统在 `setPrimaryClip` 的分发阶段按「是否 in focus / 是否系统服务」逐个过滤 listener 并跳过投递（logcat：`ClipboardService: Denying clipboard access to <pkg>, application is not in focus nor is it a system service`，同一次复制对机器上 5 个已注册 listener 的应用**一起**打）。把 `READ_CLIPBOARD` appops 从 `foreground` 放开到 `allow`（package 级与 uid 级**两级都试**）**无效**；后台直读的唤醒通道另被 HyperOS `Greezer Denial … need cached broadcast` 拦掉。唯一能拿到内容的时刻是应用获得焦点那一瞬，且**只能读到最新一条**（回前台读到的是最后一次写入，更早的永远看不到）。→ 「逐条历史」的验收条件在本机不可能达成。证据：`spike/clipboard-probe/evidence/run3b`、`run3bb`、`run3bbb`。
+  - **形态（YG 拍板）**：**语料收藏库，自己往里写，按条分开**。一条 = 一段文本 + 可选备注（出处、为什么留着）；列表按创建时间倒序；每条可**复制、编辑、删除**；单条删除与**清空全部**都要二次确认。
+  - **首版范围**：纯本地、零权限、不联网；**不监听系统剪贴板**（做不到，也不再尝试）；只**写**剪贴板——点「复制」是前台动作，永远允许。不做搜索、图片、云同步；不做自动过期与敏感识别——条目全部由用户主动写入，留不留由用户决定。
+  - **导入导出已落地（第 50 轮）**：设置 →「导入导出」二级页包含「导出语料 / 导入语料」两个 SAF 入口（第 51 轮由首页「数据」分组迁入），文件名 `lwq-corpus-yyyyMMdd.json`。**范围**：独立格式 `lwq-vault.corpus` v1（`entries` 数组，每项 `text` / `note` / `createdAt` / `updatedAt`，**无 id**），与任务格式互不兼容；导出只取 `deletedAt IS NULL` 的行，墓碑与 id 不出文件；导入 `trim` 正文与备注、**按正文去重**（改备注不算新身份），命中既有行或同文件重复时整条跳过、**不合并备注**；主键由数据库重新分配、保留 `createdAt`，`updatedAt` 与导出的 `exportedAt` 均来自仓库注入时钟；为对上 DAO 的 `createdAt DESC, id DESC` 顺序，newest-first 的列表反向批量插入。新增的 DAO 方法只有 `CorpusDao.insertAll`，**无 schema 变更、无版本号变化**。非法 JSON / 异格式 / 缺失或无效 `version` / 更新版本 / 缺 `entries` 各有明确错误，`text` 只接受 JSON string，对象、数组等坏行按行跳过；结果复用现有弹层。四个传输操作经 `runTransfer` 切到 `Dispatchers.IO`，两处导出用 `openOutputStream(uri, "wt")` 防止覆盖残留。**最终复核**：审查修正后完整 `--rerun-tasks` 门禁 BUILD SUCCESSFUL，578/578 actionable tasks executed，16 份 XML 共 183 例、0 失败 / 0 错误 / 0 跳过，相关 lint 通过；新 APK 16,447,272 字节，SHA256 `4E7231DBF9C6CE4B9BF7EA5B0A811F9EE14D3B0D855E17CEA5FCBC6359E8A95E`。**真机复核（9f0b9bce / M610BB / Android 17 SDK 37 / HyperOS V816）**：安装后 `base.apk` 与本地目标 APK 的 16,447,272 字节及上述 SHA256 一致；语料 SAF 新建目录导出 248 B、恢复导入 1 / 跳过 0、重复导入 0 / 跳过 1，`createdAt` 保留而 `updatedAt` 使用导入时刻，备注修改后重复导入不合并；待办导出 2,245 B / 8 条，重复导入 0 / 跳过 8；非法 JSON、异格式、缺 `version`、v2、含非字符串等坏行的混合文件、缺 `entries` 六条语料路径均已上机。最终 task live=8、corpus live=0，数据库三件套与两个设置 XML 均恢复到 `snapshot/` 哈希，最终 UI 为待办 8 项、语料空态，crash 0 行，设备测试目录已清理。
+  - **第 50 轮未验边界**：HyperOS 安全访问把同名冲突自动另存为 `lwq-corpus-20261126 (1).json`，原 4,130 B 长文件不动，新文件 381 B 且解析正确；因此 `openOutputStream(uri, "wt")` 的同名截断仍未验，不能把新副本无旧尾算作覆盖通过。「已导出」提示未说明实际另存副本，存在用户误以为覆盖原文件的产品提示风险。待办错误路径未逐一上机，0 导入 / 0 跳过的空导入分支未构造；非字符串等坏行未入库只有输入与计数证据，未逐行查库。
+  - **怎么算做完**：真机连续新增多条不同文本，列表逐条呈现且最新在前；点「复制」后在其它 App 粘贴得到原文；编辑保存后列表立即更新，杀进程重开数据仍在；单条删除、清空全部均需确认且生效；**v1 数据库升级到 v2 后原有待办一条不丢**（`Migration(1, 2)`，纯新增表）；工具箱入口、路由与返回行为正常（第 47 轮修正判据：第 46 轮只验了系统返回手势与路由栈，页面内没有可见返回键；现以「工具首页左上可见返回 + 系统返回逐级 pop 且底栏隐藏」为准）。**这项验收同时补上了工具箱「第二个真实工具」的证据**——第 5 节验收第 3 条已据此实测，结论与完整成本见该条。
+  - **卡点**：已解除。原先的卡点（后台采集是否可行）已被探针回答，答案是「不可行」，需求因此改向；语料库不依赖任何系统剪贴板读取，这条阻塞不存在。
 
 ---
 
@@ -357,5 +371,17 @@ Medium / Expanded 用的是竖排 Rail，四个格子本来就不构成问题。
 
 - [ ] `featureRegistry` 手写，未接 DI；`LwqDatabase.get()`、`taskRepository()`、`LwqSettingsStore` 都是进程级单例，S6 一起换 Hilt + DataStore。**工具箱落地后这份手写装配会变成两处**（feature 列表 + tool 列表），迁移时一起处理，别只改一半。
 - [ ] `LwqTextField` 用的是 `BasicTextField` 旧重载（编译期 deprecation 警告），迁移到 `TextFieldState` 会牵动编辑器全部状态管理。
-- [ ] `purgeDeletedBefore()` 已备好但没有调用者——软删墓碑没有清理机制，会一直累积。
+- [ ] `purgeDeletedBefore()` 已备好但没有调用者——软删墓碑没有清理机制，会一直累积；M5 起墓碑还会上传，启用清理前必须设计与同步的协调，否则已清掉的删除可能被另一台设备的旧墓碑或活行重新带回来。
+- [x] **M5 真机核心链路已于 2026-11-27 验收**：Android 17 设备上的真实 v2→v3 保留原 17 行业务字段；真实坚果云首轮上传、无变化幂等、第二写入者下载与删除墓碑均通过；Keystore 在 force-stop 后可解密并连接成功，最终原 17 行未变，远端专用文件已清理。证据见第 53 轮。
+- [ ] **M5 设备异常分支仍未覆盖**：需在设备上主动制造真实 412/409、TLS 失败、Keystore 失效与 `deviceIdPersisted=false`；正常双向同步证据不能替代这些失败路径。
+- [ ] **服务器不发 ETag 时 PUT 没有条件头**：这是为了兼容无 ETag 的既有文件而保留的真实分支，这类服务器上的并发覆盖无法检测，不能把 412 守卫当成所有 WebDAV 实现的普遍保证。
+- [ ] **M5 没有自动重试或退避**：网络失败与 412/409 都交给用户再次手动同步；后台调度、自动重试仍不属于这一切片。
 - [ ] `spike/probe` 是独立构建的一次性探针，与主工程共用镜像配置但版本各自维护。
+- [ ] **HyperOS 4 拒绝 `MY_PACKAGE_REPLACED` 自启动**，这已不是测试缺口而是产品风险：升级广播被系统掐掉，**后台静默升级后提醒可能一直不恢复到用户下次打开应用**（当前只靠应用启动时的 `rescheduleAll` 兜住）。`ReminderRestoreReceiver` 的重排逻辑在 MIUI 上**无法实证**——第 44 轮实测到的重排来自 SystemUI 拉起进程后的启动 IO，不是这条接收器。要么换成不依赖自启动的兜底（如 WorkManager 周期校正），要么在文档里认下这条降级。
+- [ ] **点通知本体后 `AUTO_CANCEL` 不生效**（HyperOS 行为）：通知留在栏里，用户得再手动划掉。要绕开就得在 `PendingIntent` 目标里显式 `cancel(notificationId)`，代价是"点了通知"与"通知消失"从此由我们负责。
+- [ ] **页面重建后 `notificationDenied` 归零**：硬拒绝状态下界面仍显示"点击请求授权"，但再点系统不弹框。状态得从系统侧（`shouldShowRequestPermissionRationale` + 通知渠道状态）重新读，不能只活在 ViewModel 里。
+- [ ] **HyperOS 折叠态通知不渲染 action**："通知栏一键完成"实际要多一步长按展开。这不是代码问题，是 ROM 的渲染策略；如果产品上依赖这个动作，得考虑同时给一条更显眼的入口。
+- [ ] **`ReminderActionReceiver` 的 Stale 路径无设备实证**：shell 广播打到 `exported=false` 组件时系统既没拒绝（`result=0`、只 Enqueued）也没留痕迹，应用侧零执行；用当前正确 `dueAt` 做反向对照同样零写入，于是"没收到"与"Stale 生效"分辨不开。要分辨得能读到接收器调用计数，这台 ROM 上拿不到。
+- [ ] **M4 只有 JVM 证据、没有设备证据**：真实 `CalendarContract` 是否接受 `DURATION` 形式的重复事件、是否忽略我们置 NULL 的 `DTEND`；移除规则后在 MIUI 日历里是否立刻变回一次性事件；多日历 `locateEvent` 在真实 provider 上（缺 `CALENDAR_ID` 列、无权限）回空值还是抛异常；`migrate` 的单次 `edit()` 原子性在真实 `SharedPreferences` 落盘时序下是否成立。四项都要一次真机写入 + provider 回读才能结案。
+- [ ] **S6-B「浮层退场中重开、草稿保留」在真机上不可达**：`Closing` 阶段 `Dialog` 窗口仍覆盖全屏，落在底层 FAB 上的点击被那层蒙层吃掉，只触发一次幂等 dismiss，**没有任何用户可达的手势能把 `visible` 翻回 true**。现有证据只有 `LwqOverlayHostTest` 第 5 / 6 / 8 例（`Closing → Opening` 的状态机，纯 JVM），那不是草稿 UI 的真机证据。要覆盖只有两条路：加一个 debug-only 触发器（验收构建里的按键或广播）驱动 `visible = true`，或在 Robolectric 里驱动编辑器组合——两条都是**新增代码**，不是补一次点击就能了事。
+- [ ] **列表重排与语料增删缺真机数据写测**（第 49 轮留下的）：设备证据只覆盖了"同槽落位不写库"与"拖拽 CANCEL 恢复原序"两件事。**真实跨槽换序（写库 → Room 回声 → 800ms 有界交还）没在设备上造过**；`CorpusScreen` 的 `animateItem` 增删、以及「空态 ↔ 非空态」的转换也没做过（本轮语料全程 0 条）。补法：把 A 拖过 B 后核对顺序与重启后一致、并抓中间帧；语料新增两条再删一条、清空后再新增，各留 dump。**别拿本轮的同槽帧当这条的证据。**

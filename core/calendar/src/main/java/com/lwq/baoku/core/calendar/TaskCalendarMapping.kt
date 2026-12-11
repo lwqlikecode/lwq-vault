@@ -30,5 +30,8 @@ fun Task.toCalendarDraft(zone: ZoneId = ZoneId.systemDefault()): CalendarEventDr
         startMillis = start.toEpochMilli(),
         endMillis = end.toEpochMilli(),
         allDay = allDay,
+        // Verbatim. Even a rule with stray whitespace or an unsupported FREQ is the user's, and a
+        // rewritten rule is a rule the calendar app will silently disagree with.
+        rrule = rrule,
     )
 }

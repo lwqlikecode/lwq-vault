@@ -32,6 +32,9 @@ fun LwqText(
     textAlign: TextAlign? = null,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
+    // Last in the list so existing positional callers keep their meaning. Defaults to the
+    // BasicText value, so nothing changes unless a caller asks for a floor.
+    minLines: Int = 1,
 ) {
     val tokens = LocalLwqTokens.current
     var resolved = style ?: TextStyle.Default
@@ -52,6 +55,7 @@ fun LwqText(
         modifier = modifier,
         style = resolved,
         maxLines = maxLines,
+        minLines = minLines,
         overflow = overflow,
     )
 }

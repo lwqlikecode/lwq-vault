@@ -35,7 +35,6 @@ import com.lwq.baoku.core.designsystem.theme.LocalLwqTokens
 import com.lwq.baoku.core.featureapi.FeatureEntry
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Alarm
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Settings
@@ -45,22 +44,39 @@ import top.yukonga.miuix.kmp.icon.extended.UploadCloud
 /** Route of the full-screen theme page; :app hides the bottom bar on it. */
 const val ThemeSettingsRoute = "settings/theme"
 
+/** Route of the full-screen import/export page; :app hides the bottom bar on it too. */
+const val DataTransferRoute = "settings/data-transfer"
+
+/** Route of the full-screen WebDAV page; :app hides the bottom bar on it as well. */
+const val WebDavSettingsRoute = "settings/webdav"
+
 class SettingsFeature : FeatureEntry {
     override val id = "settings"
     override val title = "设置"
     override val icon = MiuixIcons.Regular.Settings
     override val order = 9
 
-    // The theme page owns the whole screen, so the bottom bar hides on it. Declared
-    // here (not in :app) so a second-level page never needs a navigation-shell edit.
-    override val immersiveRoutes = setOf(ThemeSettingsRoute)
+    // The theme, import/export and WebDAV pages own the whole screen, so the bottom bar hides on
+    // all three. Declared here (not in :app) so a second-level page never needs a
+    // navigation-shell edit.
+    override val immersiveRoutes = setOf(ThemeSettingsRoute, DataTransferRoute, WebDavSettingsRoute)
 
     override fun registerGraph(builder: NavGraphBuilder, navController: NavHostController) {
         builder.composable(id) {
-            SettingsHomeScreen(onOpenTheme = { navController.navigate(ThemeSettingsRoute) })
+            SettingsHomeScreen(
+                onOpenTheme = { navController.navigate(ThemeSettingsRoute) },
+                onOpenDataTransfer = { navController.navigate(DataTransferRoute) },
+                onOpenWebDav = { navController.navigate(WebDavSettingsRoute) },
+            )
         }
         builder.composable(ThemeSettingsRoute) {
             ThemeSettingsScreen(onBack = { navController.popBackStack() })
+        }
+        builder.composable(DataTransferRoute) {
+            DataTransferScreen(onBack = { navController.popBackStack() })
+        }
+        builder.composable(WebDavSettingsRoute) {
+            WebDavSettingsScreen(onBack = { navController.popBackStack() })
         }
     }
 }
@@ -69,7 +85,12 @@ private val skinOptions = LwqSkin.entries
 private val themeModeOptions = LwqThemeMode.entries
 
 @Composable
-fun SettingsHomeScreen(onOpenTheme: () -> Unit, modifier: Modifier = Modifier) {
+fun SettingsHomeScreen(
+    onOpenTheme: () -> Unit,
+    onOpenDataTransfer: () -> Unit,
+    onOpenWebDav: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -91,23 +112,34 @@ fun SettingsHomeScreen(onOpenTheme: () -> Unit, modifier: Modifier = Modifier) {
         }
 
         Spacer(Modifier.height(10.dp))
-        DataTransferSection()
+        ReminderPermissionsSection()
 
         Spacer(Modifier.height(10.dp))
-        LwqSettingsGroup(title = "后续接入") {
+        LwqSettingsGroup(title = "数据") {
+            // One entry, not four rows: the four SAF actions moved to their own page so the
+            // home hub stays a hub. Same shape as the theme entry above - icon, one line of
+            // explanation, chevron - so a second-level page is recognisable before you open it.
+            LwqSettingsRow(
+                title = "导入导出",
+                subtitle = "导出待办与语料，或从文件导入",
+                icon = MiuixIcons.Regular.UploadCloud,
+                onClick = onOpenDataTransfer,
+                trailing = { Chevron() },
+            )
+            // Says what the page actually does: one manual run to a file on a WebDAV server,
+            // tasks only. "云同步" alone reads like a background service that keeps data in
+            // step on its own, which this is not.
             LwqSettingsRow(
                 title = "WebDAV 云同步",
-                subtitle = "M5：配置地址、账号与冲突策略",
+                subtitle = "手动把待办（含删除记录）推到你的 WebDAV 文件并合并",
                 icon = MiuixIcons.Regular.UploadCloud,
+                onClick = onOpenWebDav,
+                trailing = { Chevron() },
             )
-            LwqSettingsRow(
-                title = "提醒策略",
-                subtitle = "M3：精确闹钟、通知动作与重复规则",
-                icon = MiuixIcons.Regular.Alarm,
-            )
-            // The system-calendar entry used to sit here as an M4 placeholder. It is not a
+            // The system-calendar entry used to sit under a 后续接入 group here. It is not a
             // setting: the write target is picked per run in the calendar's own sheet, so the
             // action lives where the data is (toolbox -> 日历 -> 写入), not in the settings hub.
+            // That group is gone now that WebDAV has a real page behind it.
         }
 
         Spacer(Modifier.height(LocalBottomBarInset.current + 16.dp))
@@ -125,20 +157,7 @@ fun ThemeSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             .padding(horizontal = 16.dp),
     ) {
         Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val tokens = LocalLwqTokens.current
-            MiuixIcon(
-                MiuixIcons.Regular.Back,
-                "返回",
-                Modifier
-                    .size(40.dp)
-                    .clickable(onClick = onBack)
-                    .padding(8.dp),
-                tokens.colors.textPrimary,
-            )
-            Spacer(Modifier.size(6.dp))
-            LwqScreenTitle("主题设置")
-        }
+        SettingsPageHeader(title = "主题设置", onBack = onBack)
 
         Spacer(Modifier.height(14.dp))
         LwqSettingsGroup(title = "主题风格") {
@@ -201,9 +220,31 @@ fun ThemeSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-/** Trailing chevron for rows that open another page. */
+/** Back row + page title shared by the second-level settings pages. */
 @Composable
-private fun Chevron() {
+internal fun SettingsPageHeader(title: String, onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        val tokens = LocalLwqTokens.current
+        MiuixIcon(
+            MiuixIcons.Regular.Back,
+            "返回",
+            Modifier
+                .size(40.dp)
+                .clickable(onClick = onBack)
+                .padding(8.dp),
+            tokens.colors.textPrimary,
+        )
+        Spacer(Modifier.size(6.dp))
+        LwqScreenTitle(title)
+    }
+}
+
+/**
+ * Trailing chevron for rows that open another page. `internal`, not private: the reminder
+ * section is its own file and draws the same chevron.
+ */
+@Composable
+internal fun Chevron() {
     val tokens = LocalLwqTokens.current
     MiuixIcon(
         MiuixIcons.Regular.ChevronForward,

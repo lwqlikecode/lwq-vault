@@ -39,7 +39,11 @@ interface ToolEntry {
     /** Label on the tool's card. */
     val title: String
 
-    /** One line under the title: what this tool is for. */
+    /**
+     * Short purpose note for the card's two-line description slot: what this tool is for.
+     * Rendered at 12sp with an 18sp line height, clamped to exactly two lines with an ellipsis,
+     * so keep it to a phrase — anything longer is cut off rather than shrinking the type.
+     */
     val description: String
 
     /** Icon on the tool's card. */
@@ -52,8 +56,22 @@ interface ToolEntry {
      * Routes owned by this tool that take over the whole screen. Must use the
      * [toolRoute] prefix. The toolbox feature aggregates these into its own
      * `immersiveRoutes`, so `:app`'s existing aggregation keeps working unchanged.
+     *
+     * The tool's **first page** ([toolRoute] of [id]) is a sub-page of the toolbox, so its route is
+     * in this set by default and the bottom bar stays hidden on it in Compact. The system back
+     * gesture pops one page at a time, on the same `NavController` stack as everywhere else.
+     *
+     * **This contract only hides the bottom bar — it cannot put a button on the screen.** The
+     * visible back action belongs to the tool's own screen, which takes an `onBack` and wires it to
+     * `popBackStack()`. The default exists because the first page is full-screen and has no other
+     * exit than the system gesture; hiding the bar without supplying that button is the mistake to
+     * avoid, and every tool entry page has to supply one.
+     *
+     * Secondary pages the tool registers (for example `toolbox/<id>/day/{date}`) are added on top
+     * of this default, not in place of it. [ToolboxRoute] itself is deliberately **not** included:
+     * the grid is a main-bar destination and keeps the bottom bar.
      */
-    val immersiveRoutes: Set<String> get() = emptySet()
+    val immersiveRoutes: Set<String> get() = setOf(toolRoute(id))
 
     /** Register this tool's destinations into the app graph. */
     fun registerGraph(builder: NavGraphBuilder, navController: NavHostController)

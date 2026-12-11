@@ -34,7 +34,7 @@ interface FeatureEntry {
      * bar while they are on top. Declared here rather than as a list inside `:app` so a
      * feature can add a detail page without editing the navigation shell.
      *
-     * Use the route *pattern* for parameterised destinations (`"tasks/detail/{id}"`),
+     * Use the route *pattern* for parameterised destinations (`"tasks/detail/{taskId}"`),
      * because that is what `NavDestination.route` reports.
      */
     val immersiveRoutes: Set<String> get() = emptySet()

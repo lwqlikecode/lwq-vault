@@ -6,6 +6,8 @@
          transition and leaves a ghost frame. We draw that transition ourselves. -->
     <application
         android:label="lwq的宝库"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:enableOnBackInvokedCallback="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
@@ -17,6 +19,18 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- Deep links owned by features: lwq://task/{taskId} opens the task detail
+                 destination. Scheme and host live in one data element so the filter
+                 matches exactly that pair instead of every combination. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="lwq"
+                    android:host="task" />
             </intent-filter>
         </activity>
 

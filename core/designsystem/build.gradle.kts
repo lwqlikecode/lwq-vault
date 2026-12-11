@@ -20,6 +20,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
 }
 
 // api, not implementation: every feature module inherits the same Compose and
@@ -38,4 +44,6 @@ dependencies {
 
     // Needed to style the system bars of the dialog window our picker creates.
     implementation(libs.androidx.core.ktx)
+
+    testImplementation(libs.junit)
 }

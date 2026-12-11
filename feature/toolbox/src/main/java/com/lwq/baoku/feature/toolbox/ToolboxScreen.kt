@@ -1,7 +1,9 @@
 package com.lwq.baoku.feature.toolbox
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,13 +12,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lwq.baoku.core.designsystem.components.LwqCard
@@ -32,10 +39,11 @@ import top.yukonga.miuix.kmp.icon.extended.GridView
 /**
  * The toolbox grid.
  *
- * Two columns rather than a list: a list of title + subtitle reads like a settings page, and
- * the point of this screen is to look like a shelf of small tools. Two columns also stay
- * honest when there are only two entries — a single column would leave a wide empty page with
- * two rows stranded at the top.
+ * A grid rather than a list: a list of title + subtitle reads like a settings page, and the
+ * point of this screen is to look like a shelf of small tools. The column count is a function
+ * of width rather than a constant: `GridCells.Adaptive(minSize = 160.dp)` keeps a Compact phone
+ * at two columns, lets a wider window grow a third or fourth instead of stretching two cards
+ * into slabs, and falls back to one column only when the viewport cannot fit two cells.
  *
  * Tools draw their own top bars once opened, so this screen deliberately provides none: a
  * calendar wants a month switcher exactly where a container's fixed title would go.
@@ -81,7 +89,7 @@ fun ToolboxScreen(
             )
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
+                columns = GridCells.Adaptive(minSize = 160.dp),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = 14.dp,
@@ -106,23 +114,46 @@ fun ToolboxScreen(
 private fun ToolCard(tool: ToolEntry, onClick: () -> Unit) {
     val tokens = LocalLwqTokens.current
     LwqCard(modifier = Modifier.clickable(onClick = onClick)) {
-        LwqIcon(
-            icon = tool.icon,
-            size = 26.dp,
-            tint = tokens.colors.primary,
-            contentDescription = null,
-        )
-        Spacer(Modifier.height(10.dp))
-        LwqText(
-            text = tool.title,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-        )
-        Spacer(Modifier.height(3.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .background(
+                        color = tokens.colors.primaryContainer,
+                        shape = RoundedCornerShape(tokens.shapes.medium),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                LwqIcon(
+                    icon = tool.icon,
+                    size = 24.dp,
+                    tint = tokens.colors.primary,
+                    contentDescription = null,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            LwqText(
+                text = tool.title,
+                modifier = Modifier.weight(1f),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        // Two fixed lines instead of a natural run of text: side-by-side cards with different
+        // description lengths used to end at different heights (115dp vs 99dp). Reserving the
+        // same line count on every card makes the row self-aligning, and still grows with the
+        // user's font scale because the height is measured from the type, not baked in.
         LwqText(
             text = tool.description,
+            style = TextStyle(lineHeight = 18.sp),
             fontSize = 12.sp,
             color = tokens.colors.textSecondary,
+            minLines = 2,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

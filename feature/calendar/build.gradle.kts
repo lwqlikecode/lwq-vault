@@ -32,4 +32,6 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     // rememberLauncherForActivityResult, for the CALENDAR permission request.
     implementation(libs.androidx.activity.compose)
+
+    testImplementation(libs.junit)
 }

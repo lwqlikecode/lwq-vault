@@ -39,6 +39,15 @@ data class CalendarEventDraft(
     val startMillis: Long,
     val endMillis: Long,
     val allDay: Boolean,
+    /**
+     * The task's recurrence rule, copied verbatim — never re-counted, trimmed, validated or
+     * expanded here.
+     *
+     * Default `null` on purpose: a one-off event is the shape almost every caller wants, and it
+     * keeps the many existing constructions of this draft compiling unchanged. How the rule turns
+     * into provider columns (`RRULE` + `DURATION`, no `DTEND`) lives in [eventFieldValues].
+     */
+    val rrule: String? = null,
 )
 
 /**

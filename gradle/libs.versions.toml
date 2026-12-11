@@ -22,6 +22,12 @@ miuixBlur = "0.9.4"
 ksp = "2.3.14"
 room = "2.8.5"
 
+junit = "4.13.2"
+# Local JVM tests of the Room repositories: Robolectric supplies the framework
+# Context that Room needs, so the DAO SQL is exercised for real instead of mocked.
+robolectric = "4.14.1"
+androidxTestCore = "1.6.1"
+
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
@@ -43,6 +49,10 @@ androidx-room-compiler = { group = "androidx.room", name = "room-compiler", vers
 miuix-ui = { group = "top.yukonga.miuix.kmp", name = "miuix-ui", version.ref = "miuix" }
 miuix-icons = { group = "top.yukonga.miuix.kmp", name = "miuix-icons", version.ref = "miuixIcons" }
 miuix-blur = { group = "top.yukonga.miuix.kmp", name = "miuix-blur", version.ref = "miuixBlur" }
+
+junit = { group = "junit", name = "junit", version.ref = "junit" }
+robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
+androidx-test-core = { group = "androidx.test", name = "core", version.ref = "androidxTestCore" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
