@@ -46,5 +46,6 @@ include(":core:feature-api")
 
 include(":feature:tasks")
 include(":feature:calendar")
+include(":feature:corpus")
 include(":feature:toolbox")
 include(":feature:settings")

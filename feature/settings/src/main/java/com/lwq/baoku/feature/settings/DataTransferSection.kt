@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lwq.baoku.core.data.corpusRepository
 import com.lwq.baoku.core.data.taskRepository
 import com.lwq.baoku.core.designsystem.components.LwqButton
 import com.lwq.baoku.core.designsystem.components.LwqDialogSheet
@@ -26,7 +27,9 @@ import com.lwq.baoku.core.designsystem.components.LwqSettingsRow
 import com.lwq.baoku.core.designsystem.components.LwqSheetPosition
 import com.lwq.baoku.core.designsystem.components.LwqText
 import com.lwq.baoku.core.designsystem.theme.LocalLwqTokens
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -34,11 +37,10 @@ import top.yukonga.miuix.kmp.icon.extended.Download
 import top.yukonga.miuix.kmp.icon.extended.UploadCloud
 
 /**
- * Import / export of the task list.
+ * Import / export of tasks and corpus entries.
  *
- * Lives in settings rather than on the task screen: it acts on *all* data, not on
- * whatever the current filter happens to show, and it is not something a user reaches
- * for while going through their day.
+ * Lives in settings rather than on an individual list screen: it acts on *all* data, not
+ * on whatever a current filter happens to show.
  *
  * Files are read and written through the Storage Access Framework, so the app needs no
  * storage permission and the user picks the destination themselves.
@@ -48,8 +50,13 @@ internal fun DataTransferSection(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repo = remember { taskRepository(context.applicationContext) }
+    val corpusRepo = remember { corpusRepository(context.applicationContext) }
     var busy by remember { mutableStateOf(false) }
+    // Two states, not one: `message` is the content the sheet reads while it fades out, and
+    // `messageOpen` is what drives the lifetime. Collapsing them back into `message != null`
+    // would unmount the sheet the instant it closes, taking the text with it.
     var message by remember { mutableStateOf<String?>(null) }
+    var messageOpen by remember { mutableStateOf(false) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
@@ -57,11 +64,11 @@ internal fun DataTransferSection(modifier: Modifier = Modifier) {
         if (uri != null) {
             scope.launch {
                 busy = true
-                val result = runCatching {
+                val result = runTransfer {
                     val json = repo.exportJson()
                     // No available stream means the picker handed back a uri we cannot
                     // write to; surfacing that is better than silently doing nothing.
-                    val stream = context.contentResolver.openOutputStream(uri)
+                    val stream = context.contentResolver.openOutputStream(uri, "wt")
                         ?: error("无法写入所选文件")
                     stream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
                 }
@@ -70,6 +77,29 @@ internal fun DataTransferSection(modifier: Modifier = Modifier) {
                     onSuccess = { "已导出全部待办" },
                     onFailure = { "导出失败：${it.message ?: "未知错误"}" },
                 )
+                messageOpen = true
+            }
+        }
+    }
+
+    val corpusExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                busy = true
+                val result = runTransfer {
+                    val json = corpusRepo.exportJson()
+                    val stream = context.contentResolver.openOutputStream(uri, "wt")
+                        ?: error("无法写入所选文件")
+                    stream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                }
+                busy = false
+                message = result.fold(
+                    onSuccess = { "已导出全部语料" },
+                    onFailure = { "导出失败：${it.message ?: "未知错误"}" },
+                )
+                messageOpen = true
             }
         }
     }
@@ -80,7 +110,7 @@ internal fun DataTransferSection(modifier: Modifier = Modifier) {
         if (uri != null) {
             scope.launch {
                 busy = true
-                val result = runCatching {
+                val result = runTransfer {
                     val stream = context.contentResolver.openInputStream(uri)
                         ?: error("无法读取所选文件")
                     val text = stream.use { it.readBytes().toString(Charsets.UTF_8) }
@@ -97,6 +127,35 @@ internal fun DataTransferSection(modifier: Modifier = Modifier) {
                     },
                     onFailure = { "导入失败：${it.message ?: "未知错误"}" },
                 )
+                messageOpen = true
+            }
+        }
+    }
+
+    val corpusImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                busy = true
+                val result = runTransfer {
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: error("无法读取所选文件")
+                    val text = stream.use { it.readBytes().toString(Charsets.UTF_8) }
+                    corpusRepo.importJson(text)
+                }
+                busy = false
+                message = result.fold(
+                    onSuccess = { outcome ->
+                        if (outcome.imported == 0 && outcome.skipped == 0) {
+                            "文件里没有可导入的语料"
+                        } else {
+                            "导入 ${outcome.imported} 条语料，跳过 ${outcome.skipped} 条重复的"
+                        }
+                    },
+                    onFailure = { "导入失败：${it.message ?: "未知错误"}" },
+                )
+                messageOpen = true
             }
         }
     }
@@ -106,7 +165,7 @@ internal fun DataTransferSection(modifier: Modifier = Modifier) {
             title = "导出待办",
             subtitle = if (busy) "处理中…" else "写成 JSON 文件，存到你想存的地方",
             icon = MiuixIcons.Regular.UploadCloud,
-            onClick = if (busy) null else ({ exportLauncher.launch(exportFileName()) }),
+            onClick = if (busy) null else ({ exportLauncher.launch(exportFileName("tasks")) }),
         )
         LwqSettingsRow(
             title = "导入待办",
@@ -120,30 +179,51 @@ internal fun DataTransferSection(modifier: Modifier = Modifier) {
                 ({ importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) })
             },
         )
+        LwqSettingsRow(
+            title = "导出语料",
+            subtitle = if (busy) "处理中…" else "将全部语料写成 JSON 文件",
+            icon = MiuixIcons.Regular.UploadCloud,
+            onClick = if (busy) null else ({ corpusExportLauncher.launch(exportFileName("corpus")) }),
+        )
+        LwqSettingsRow(
+            title = "导入语料",
+            subtitle = if (busy) "处理中…" else "读回语料文件，同正文的条目自动跳过",
+            icon = MiuixIcons.Regular.Download,
+            onClick = if (busy) {
+                null
+            } else {
+                ({ corpusImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) })
+            },
+        )
     }
 
-    val text = message
-    if (text != null) {
-        LwqDialogSheet(
-            onDismiss = { message = null },
-            position = LwqSheetPosition.Center,
+    LwqDialogSheet(
+        visible = messageOpen && message != null,
+        onDismiss = { messageOpen = false },
+        position = LwqSheetPosition.Center,
+        // The text is cleared only once the sheet has left the composition: emptying it in
+        // onDismiss would blank the message while it is still fading.
+        onExited = { message = null },
+    ) {
+        val tokens = LocalLwqTokens.current
+        val text = message.orEmpty()
+        LwqText("导入导出", fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(8.dp))
+        LwqText(text, fontSize = 13.sp, color = tokens.colors.textSecondary)
+        Spacer(Modifier.height(16.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
         ) {
-            val tokens = LocalLwqTokens.current
-            LwqText("导入导出", fontSize = 17.sp, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.height(8.dp))
-            LwqText(text, fontSize = 13.sp, color = tokens.colors.textSecondary)
-            Spacer(Modifier.height(16.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                LwqButton(onClick = { message = null }, label = "好")
-            }
+            LwqButton(onClick = { messageOpen = false }, label = "好")
         }
     }
 }
 
-private fun exportFileName(): String {
+private suspend fun <T> runTransfer(block: suspend () -> T): Result<T> =
+    withContext(Dispatchers.IO) { runCatching { block() } }
+
+private fun exportFileName(kind: String): String {
     val day = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
-    return "lwq-tasks-$day.json"
+    return "lwq-$kind-$day.json"
 }

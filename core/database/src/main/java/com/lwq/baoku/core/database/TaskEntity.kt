@@ -22,11 +22,24 @@ import androidx.room.PrimaryKey
         Index("doneAt"),
         Index("deletedAt"),
         Index("sortOrder"),
+        // Unique, but nullable: SQLite allows many NULLs in a UNIQUE index, which is exactly
+        // the window between "row exists" and "row has been through its first sync".
+        Index(value = ["syncId"], unique = true),
     ],
 )
 data class TaskEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
+
+    /**
+     * Stable cross-device identity, independent of the local auto-increment [id].
+     *
+     * Nullable on purpose. Rows written by the UI carry no sync id at all and get one the
+     * first time they take part in a sync round; the database itself never invents one,
+     * because a migration cannot know a uuid and a SQL-generated default would fork the
+     * identity of rows already uploaded from another device.
+     */
+    val syncId: String? = null,
 
     val title: String,
     val notes: String = "",

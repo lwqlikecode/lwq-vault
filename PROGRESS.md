@@ -5,6 +5,383 @@
 
 ---
 
+## 2026-11-27 · 第 53 轮｜M5 真机 WebDAV 与真实 v2→v3 验收
+
+**做了什么**
+
+1. 在 M610BB / Android 17 / SDK 37 真机上以 `install -r -t` 覆盖安装当前调试包，保留既有应用数据；安装前备份数据库与 SharedPreferences。设备旧库实际是 Room v2，冷启动当前包后迁移到 v3：17 行原任务（含 9 行墓碑）全部保留，新增可空 `syncId` 与唯一索引。
+2. 全部服务器配置与同步动作都经设备 UI 完成。两次「测试连接」成功且前后配置 SHA-256 不变，文件只有持久化 `device_id`，证明测试连接不保存表单。首次同步上传 17 / 下载 0 / 冲突 0 / 共 17；第二轮上传 0，远端正文 SHA-256、`generatedAt` 与 `deviceId` 全部不变。
+3. 由第二写入者给远端快照增加一条临时任务，设备第三轮下载 1 / 上传 0 / 共 18，且远端字节未变；真机 Room 与远端 18 行逐字段一致。再从设备 UI 删除该任务并同步，上传 1 / 下载 0 / 冲突 1 / 共 18，远端确认写入墓碑，临时任务不再出现在列表。
+4. force-stop 后冷启动，保存的 URL、账号与掩码密码均恢复，无解密错误或临时设备标识警告；再次测试连接成功。密码文件是 Base64 的 `IV 长度 || IV || ciphertext` 信封，明文未落盘，也未出现在所查日志。
+
+**产物与证据**
+
+- `:app:assembleDebug --offline --no-build-cache --stacktrace` 成功，APK SHA-256 为 `010C2B273452543132E230DA750E4B1E3C8BA96B6ED7B8D788C3B1B63915394A`；设备安装返回 `Success`。
+- `build/device-verification/` 保留真实 UI dump 与远端快照证据；`build/device-backup/` 保留安装前、迁移后同步前、上传后、下载后与删除同步后的 tar 备份。上述均在 build 目录；源码与文档未记录账号或密码，UI dump 中密码只有掩码。
+- 真实迁移对比：`MIGRATION_BUSINESS_ROWS_UNCHANGED=True ROWS=17`；同步后 17 行均有唯一非空 syncId。下载后 `LOCAL_REMOTE_18_RECORDS_EQUAL=True`；最终原 17 行业务字段仍完全一致，数据库为 18 行、18 个唯一 syncId、10 行墓碑，临时任务不可见。
+- 最终 `CRASH_MATCHES=0`、明文密码日志匹配 0、Keystore 失败日志匹配 0。远端专用 JSON 已 DELETE 204 并复核 GET 404；此前遗留的空测试目录 DELETE 仍为 403。
+
+**遗留**
+
+- 真机尚未主动制造 412/409、TLS 失败、Keystore 失效与 `deviceIdPersisted=false` 分支；本轮验证的是正常双向同步、无变化幂等、删除墓碑、持久化解密与真实迁移，不把异常分支写成已验收。
+- 真机保留 WebDAV 配置供后续使用；临时下载任务按设计只留一行墓碑。无后台自动同步、自动重试、多账号、增量游标、E2EE、PROPFIND/MKCOL 的范围结论不变。
+
+---
+
+## 2026-11-26 · 第 52 轮｜M5 手动 WebDAV 待办云同步
+
+**做了什么**
+
+1. 给待办补跨设备身份：Room 升到 v3，`task.syncId` 为可空列并带唯一索引，v2→v3 只做增量迁移；`TaskSyncStore` 负责首次分配 ID、读取含 `deletedAt` 墓碑的完整快照，并在应用远端赢家前用 `expectedLocal` 比对完整本地表，任何并发新增、修改、缺失或新出现的空 `syncId` 都中止，PUT 之前必须过守卫。
+2. 新增 `:core:sync` 垂直切片：严格 `lwq-vault.sync.tasks` v1 快照、全字段合并与三种冲突策略；每轮 GET 后合并，远端赢家先过本地守卫再 PUT。LastWriteWins 依次比较 `updatedAt`、`updatedBy` 与确定性完整内容，坏行、错类型、小数、溢出、重复 `syncId` 和高版本整轮失败。
+3. 传输只接受用户给出的完整 HTTPS 文件 URL：GET 200/404、PUT 200/201/204，已有 ETag 用 `If-Match`、新建用 `If-None-Match: *`，412/409 不自动重试；无 ETag 的既有文件只能无条件 PUT。3xx 不跟随，响应限 8 MB、错误正文限 400 字并脱敏，IO 失败转成带原始 cause 的中文错误。
+4. 设置页提供手动保存、测试连接与立即同步；私有 `webdav_sync` 保存普通配置，密码由 Android Keystore AES-GCM 加密，`commit()` 失败或异常不显示保存成功。设备 ID 写盘失败时保留进程内临时 UUID 并重试，页面现在明确提示重启会换标识及恢复方法，不把临时 ID 冒充持久 ID。
+
+**产物**
+
+- `core/database` 的 `TaskEntity` / `TaskDao` / `LwqDatabase` 与 schema 2、3；`core/data/.../TaskSyncStore.kt` 及数据层测试
+- `core/sync` 的快照、合并、引擎、HTTP 客户端、Keystore 密码库与设置存储，以及 107 例模块测试
+- `feature/settings/.../WebDavSettingsScreen.kt`、WebDAV 路由和临时设备标识契约测试
+- `ARCHITECTURE.md`、`BACKLOG.md`、`README.md`、`PROGRESS.md`
+
+**怎么验的**
+
+- `:core:database:kspDebugKotlin :core:data:testDebugUnitTest --offline --no-build-cache --stacktrace` 成功；逐份核对 4 份 XML，共 **48 例 / 0 失败 / 0 错误 / 0 跳过**（TaskSyncStore 17、迁移 4、RoomTaskRepository 15、RoomCorpusRepository 12）。schema 3 相对 2 只新增可空 `task.syncId`、唯一索引及版本元数据。
+- 慢服务器用例先单独复现并修正：协程异常栈恢复会在翻译后的 `IOException` 外再加一层副本，因此回归测试改为断言 `SocketTimeoutException` 保留在完整 cause 链，而非只认直接 cause；单测转绿后重跑 `:core:sync:testDebugUnitTest --offline --no-build-cache --stacktrace` 成功，7 份 XML 共 **107 例 / 0 失败 / 0 错误 / 0 跳过**。
+- `:feature:settings:testDebugUnitTest :feature:settings:lintDebug :app:compileDebugKotlin --offline --no-build-cache --stacktrace` 成功；设置页 2 份 XML 共 **16 例 / 0 失败 / 0 错误 / 0 跳过**（既有路由契约 8、新增临时设备标识契约 8），lint 为 `No issues found`。
+- `:core:sync:lintDebug --offline --no-build-cache` 成功且 `No issues found`；`:app:lintDebug --offline --no-build-cache` 成功，**0 errors / 2 个既有 Manifest warnings**（`UnusedAttribute`、`MissingApplicationIcon`）。此前 `:core:database:lintDebug :core:data:lintDebug :core:designsystem:lintDebug` 已成功，database/data 无问题，designsystem 为 0 errors、8 个既有 warnings、2 hints。
+- 本轮全部结论来自本地 JVM / Room / 回环 HttpServer、编译与 lint；**未上机测试**，未执行设备或 adb 操作，历史真机证据未改。
+- 2026-11-27 补充真实坚果云验收：根目录直接 PUT 返回 404，先用 MKCOL 建独立目录后，`RealWebDavEndToEndTest` 以生产 `HttpWebDavClient + TaskSyncEngine + RoomTaskSyncStore` 跑通，真实 XML 为 **1 例 / 0 失败 / 0 错误 / 0 跳过**。共 8 次 GET、2 次 PUT：首轮上传 1 条并创建文件，无变化轮不重复 PUT，新增第 2 条后按 GET 获得的 ETag 走 `If-Match` 写入，第二 Room 实例下载 2 条；最终回读 `format=lwq-vault.sync.tasks`、`version=1`、`tasks=2`。专用 JSON 已 DELETE 204 且复核 GET 404；空测试目录 DELETE 返回 403，空目录保留，凭据未写入仓库。
+
+**遗留**
+
+- 真实 WebDAV 的 HTTPS、ETag/If-Match/412/409、设备上的 Android Keystore 与 v2→v3 升级仍需上机验收；本地迁移测试不等于设备升级证据。
+- 无 ETag 服务器无法检测并发覆盖；本轮不含后台自动同步、自动重试、多账号、增量游标、E2EE、PROPFIND/MKCOL，语料与系统日历也不参与。
+- 本轮改动未提交。
+
+---
+
+## 2026-11-26 · 第 51 轮｜导入导出独立二级页
+
+设置首页的「数据」组不再平铺四个 SAF 操作。低频的数据传输收进与「主题设置」同构的二级页，首页回到目录职责；文件格式、去重、IO 与结果弹层不动。
+
+**做了什么**
+
+1. 首页「数据」组只保留「导入导出」入口，副标题说明待办与语料的导出、导入，尾部使用与主题入口相同的 Chevron。
+2. 新增 `DataTransferRoute = "settings/data-transfer"` 与 `DataTransferScreen`；进入走 `navigate`，页内返回走 `popBackStack`。新 route 加入 `SettingsFeature.immersiveRoutes`，Compact 下由现有 `:app` 聚合逻辑自动隐藏底栏，不改导航壳。
+3. 新页复用 `DataTransferSection`，四个 SAF 操作保持原实现；页面只有一层 `verticalScroll`。抽出 `SettingsPageHeader`，主题页与新页共用返回行和标题。
+4. 新增 `SettingsPageHierarchyContractTest`，固定两条二级 route 的精确值、沉浸集合与一级 `settings` 的非沉浸边界。
+
+**产物**
+
+- `feature/settings/.../SettingsFeature.kt`：首页入口、路由注册、沉浸集合与共用页头
+- `feature/settings/.../DataTransferScreen.kt`（新）：导入导出二级页
+- `feature/settings/.../SettingsPageHierarchyContractTest.kt`（新）：5 个路由契约用例
+- `feature/settings/build.gradle.kts`：仅新增 JUnit 测试依赖
+- `ARCHITECTURE.md`、`BACKLOG.md`、`PROGRESS.md`
+
+**怎么验的**
+
+- `:feature:settings:compileDebugKotlin --offline --no-build-cache` 与 `:app:compileDebugKotlin --offline` 均 **BUILD SUCCESSFUL**。
+- `:feature:settings:testDebugUnitTest --offline --no-build-cache` **BUILD SUCCESSFUL**，测试 XML 为 **5 例 / 0 失败 / 0 错误 / 0 跳过**。
+- 主会话复验 `:feature:settings:testDebugUnitTest :feature:settings:lintDebug :app:compileDebugKotlin --offline --no-build-cache`：**BUILD SUCCESSFUL**，lint 报告 `No issues found`。
+- 真机 `9f0b9bce`（M610BB / Android 17 SDK37 / HyperOS V816）：本地新 APK 与安装后设备 `base.apk` 均为 **16,568,995 字节**，SHA256 均为 `A880C9337718BF8DC1025A9FF24920B1492137BD37FF15F8619525554E8AC1A6`。
+- 设置首页只有「导入导出」单入口，不直接平铺四个操作；点击进入 `settings/data-transfer` 后，标题、返回键与「导出待办 / 导入待办 / 导出语料 / 导入语料」四行齐全，Compact 底栏隐藏。页内返回与系统 `keyevent BACK` 均回到设置首页并恢复底栏；主题页进入及共用页头返回回归正常。
+- 最终停在设置首页，fatal exception 全程 **0 行**，无本轮设备顶层文件残留。证据根目录：`build/device-evidence/round51-navigation-20261126-162535/`。
+
+**遗留**
+
+- 本轮真机只重新验证入口、页面层级、两种返回与主题回归；四个 SAF 操作本身未重新执行，数据链路沿用第 50 轮真机证据。
+- 本轮改动未提交。
+
+---
+
+## 2026-11-26 · 第 50 轮｜语料库导入导出
+
+任务能导出成 JSON、语料不能，等于数据副本只做了一半。这轮把语料接进设置页「数据」分组，格式单独一套（`lwq-vault.corpus` v1），不复用任务格式的 `tasks` 数组与任务业务字段——两者的去重语义根本不同，混用一套会逼出一种既不诚实于任务、也不诚实于语料的折中。
+
+**做了什么**
+
+1. **新增 `CorpusTransfer`（`:core:data`）**：`format = "lwq-vault.corpus"`、`version = 1`、内容在 `entries` 数组里（`text` / `note` / `createdAt` / `updatedAt`），**没有 id**。只做编解码，取数与落库留在仓库里；`version` 缺失或小于 1 时拒绝，`text` 只接受 JSON string，对象、数组等非字符串正文按坏行跳过。
+2. **`CorpusRepository.exportJson/importJson`**：导出 `corpus` 表全部 `deletedAt IS NULL` 的行，墓碑与 id 都不出文件；`exportedAt` 来自仓库注入的 `now` 时钟。导入时 `trim` 正文与备注、**按正文去重**（备注改过不算新身份），命中既有行或同文件重复时整条跳过、**不合并备注**；主键由数据库重新分配，保留 `createdAt`，`updatedAt` 也写注入时钟提供的导入时刻。
+3. **顺序由代码保证**：列表 DAO 是 `createdAt DESC, id DESC`，`insertAll` 却按到达顺序拿自增 id，照导出顺序插会让同毫秒创建的几条在 `id` 上倒序。所以把 newest-first 的 pending 列表**反向**批量插入。新增的 DAO 方法只有 `CorpusDao.insertAll`：**无 schema 变更、无版本号变化**。
+4. **设置页两个 SAF 入口**：`DataTransferSection` 新增「导出语料 / 导入语料」，文件名 `lwq-corpus-yyyyMMdd.json`，非法 JSON、异格式、缺失或无效 `version`、来自更新版本、缺 `entries` 五类错误各有明确提示，结果复用现有弹层。任务与语料的四个传输操作都经 `runTransfer` 切到 `Dispatchers.IO`；两处导出用 `openOutputStream(uri, "wt")`，覆盖同名文件时截断旧内容，避免尾部残留。语料结果明确写「跳过 N 条重复的」。
+
+**产物**
+
+- `core/data/.../CorpusTransfer.kt`（新）：`CorpusDraft` + `CorpusTransfer`
+- `core/data/.../CorpusRepository.kt`：`exportJson` / `importJson`
+- `core/database/.../CorpusDao.kt`：`insertAll`（无表结构改动）
+- `feature/settings/.../DataTransferSection.kt`：「导出语料 / 导入语料」两个入口
+- 测试：`RoomCorpusRepositoryTest` 原 8 例 + 新增 4 例
+- `ARCHITECTURE.md` 3.3、`BACKLOG.md` M7、`README.md`、`PROGRESS.md`
+
+**怎么验的**
+
+- 审查修正后针对性运行 `:core:data:testDebugUnitTest :feature:settings:compileDebugKotlin --offline --no-build-cache`，**成功**。
+- `RoomCorpusRepositoryTest` 新增 4 例覆盖：墓碑与 id 不导出；往返内容 / 备注 / `createdAt` / 顺序（含同时间戳的多条），并断言导入后的 `updatedAt` 与导出的 `exportedAt` 都等于注入时钟；按正文去重且改备注不影响身份、重复再导入不翻倍；malformed / 异物 `format` / 缺失 `version` / 更高 `version` / 缺 `entries` 拒绝，以及非字符串 `text` 跳过。核心 data 现 **27 例**。
+- **审查修正后最终完整门禁**：`testDebugUnitTest :app:assembleDebug :app:lintDebug :core:data:lintDebug :core:database:lintDebug :feature:settings:lintDebug :feature:corpus:lintDebug --offline --no-build-cache --rerun-tasks` **BUILD SUCCESSFUL**，578 个 actionable tasks 全部 executed；逐份用 `XmlDocument.Load` 解析 16 份测试 XML，共 **183 例 / 0 失败 / 0 错误 / 0 跳过**，其中 `core:data` **27 例**。`core:data`、`core:database`、`feature:settings` lint 均为 `No issues found`；`feature:corpus` 保持 0 errors / 0 warnings / 1 个既有 hint，app 保持 0 errors / 2 个既有 Manifest warnings。新 APK 为 **16,447,272 字节**，SHA256 为 `4E7231DBF9C6CE4B9BF7EA5B0A811F9EE14D3B0D855E17CEA5FCBC6359E8A95E`。
+
+**真机验收（2026-11-26）**
+
+- 设备为 `9f0b9bce` / M610BB / Android 17（SDK 37）/ HyperOS V816。安装后设备 `base.apk` 与本地目标 APK 均为 **16,447,272 字节**，SHA256 均为 `4E7231DBF9C6CE4B9BF7EA5B0A811F9EE14D3B0D855E17CEA5FCBC6359E8A95E`。
+- **语料 SAF 链路**：在 CreateDocument 中新建独立目录并导出 **248 B** JSON；删除临时条目后恢复导入 **1 条 / 跳过 0 条**，重复导入 **0 条 / 跳过 1 条**。恢复行得到新 id=8，`createdAt=1795678705586` 保留，`updatedAt=1795678983564` 使用导入时刻；把本地备注改为 `r50-note-B` 后重复导入文件中的 `r50-note-A`，仍判重复跳过，本地备注保持 B、不合并。
+- **待办 SAF 链路**：导出 **2,245 B / 8 条**，格式为 `lwq-vault.tasks` v1；重复导入 **0 条 / 跳过 8 条已存在的**。
+- **语料错误路径**：非法 JSON、异格式、缺 `version`、v2 高于支持版本、含非字符串 / 空白 / 缺失 `text` 坏行的混合文件、缺 `entries` 六条路径均已上机，提示符合实现。混合文件只导入 1 条合法行、重复计数为 0；坏行是否逐条未入库没有直接查库证据，列入遗留。
+- **同名冲突实测**：HyperOS 安全访问未提供覆盖确认，自动把冲突文件另存为 `lwq-corpus-20261126 (1).json`。原 **4,130 B** 长文件及其尾部标记不动，新文件 **381 B**、两条语料、解析正确且无旧尾；因此不能把它记为同名覆盖或 `"wt"` 截断通过。
+- **恢复与清理**：最终 task live=8、corpus live=0；恢复后及重启后的数据库三件套、最终两个设置 XML 的 SHA256 均与 `snapshot/` 一致。最终 UI 为待办全部 8 项、语料空态，`logcat -b crash` 为 0 行；设备自建 Download 测试目录与 `/data/local/tmp` 临时文件已清理，目标 APK 保留安装。证据根目录：`build/device-evidence/round50-saf-20261126-153323/`。
+
+**遗留**
+
+- **同名覆盖截断仍未验**：这次系统 UI 把冲突自动 unique 化为副本，`openOutputStream(uri, "wt")` 的已有同名 URI 截断分支在该冲突路径上不可达；381 B 新文件无旧尾只证明新文件写入正确。应用提示「已导出全部语料」但未指出实际另存副本，存在用户误以为已经覆盖原文件的产品提示风险。
+- 待办错误路径未逐一上机；**0 导入 / 0 跳过**的空导入分支未构造；非字符串等坏行未入库只有输入文件与结果计数证据，未逐行查库。以上边界不妨碍已验链路成立，但不能把本轮写成“全部真机通过”。
+- 本轮改动未提交。
+
+---
+
+## 2026-11-26 · 第 49 轮｜页面过渡、浮层生命周期与列表动效反过来由状态决定
+
+这轮改的三处"看得见的动"是同一个毛病：方向靠点击记账、关闭靠立即卸载、重排靠给邻居画位移。三样都是把结果存下来再重放，一旦回调与真实状态错开半步就露馅。改法是让三处都只认状态：过渡方向由两端 route 算，浮层挂载由阶段机算，列表顺序由列表自己算。
+
+**做了什么**
+
+1. **导航方向改由两端 route 决定**。新增 `navigation/LwqNavSlide.kt`：纯函数 `lwqNavSlide(fromRoute, toRoute, tabRoutes)` + `depthOf(route)`，enter / exit / popEnter / popExit 四条 transition 共用同一结果，`BaokuApp` 里不再记"点的是哪个 tab"，也**没有首 tab 特判**——第一个 tab 只是 `tabRoutes[0]`，右滑还是左滑由它在表里的位置决定。四条规则：两端都是一级页按底栏顺序比位置（同级点击算 Forward）；一级页↔下级页按层级；两端都是下级页比 `depthOf`（同深度按 Forward）；缺任一端或 `tabRoutes` 为空一律 Forward。`bottomInset` 与浮动底栏共用一套时钟：增长用 `LwqMotion.content`、收缩用 `LwqMotion.pageExit`，底栏自己的 enter/exit 与 NavHost 的 `pageEnter`/`pageExit` 是同一份编舞。`LwqDialogSheet` 的 **Center** 是双轴 `0.94 → 1`。
+2. **浮层收进唯一宿主 `LwqAnimatedDialogHost`**。`components/LwqOverlayHost.kt` 里 `LwqOverlayPhase` = `Hidden` / `Opening` / `Shown` / `Closing`，推进逻辑放在纯 Kotlin 的 `LwqOverlayState`（无 Compose 依赖，JVM 能真跑）。**`visible` 只是请求，不是挂载**：`Closing` 时 Dialog 留在组合里，reveal 落到 0 才卸载、才发 `onExited`；`Closing` 期间重开回到 `Opening`，同一个 `Animatable` 反向，不销毁重建、不补发 `onExited`；重复关闭幂等。`LwqDialogSheet`、`LwqSelectRow` 的下拉以及 `TaskEditorSheet` / `CorpusEditorSheet` / `CalendarSyncSheet` / `LwqDatePickerSheet` 的 `visible`/`onExited` 调用点全部走这一个宿主，各浮层的窗口约束原样保留（Sheet `decorFitsSystemWindows = true` + `SOFT_INPUT_ADJUST_RESIZE`，Select `false`），`setDimAmount(0f)` 与系统栏图标外观只在宿主里设一次。`TaskEditorSheet` 用外层 `key(session)` 把"完整关闭后重开"与"退场途中重开"分开：前者新 session、字段按 `initial` 重新播种，后者 session 不变、草稿原样保留。
+3. **两个列表的动效模型**。`TaskList`：`localTasks` 即时重排（`settleDragSlot` → `moveItem`）+ 被拖行 offset 补偿（`from × h + oldOffset == to × h + newOffset`）+ 被拖行 `placementSpec = null` + `DropAnimation(id, startOffsetPx, serial)` 驱动的残余归零 + Room 顺序 800ms 有界交还，**不恢复 `rowShift` 这类位移**。`CorpusScreen`：`corpus-header` / `corpus-empty` / `corpus-footer` 三个稳定字符串 key、entries 以 `it.id` 为 key，空状态与"卡片 + 10dp 间距"各自整体 `animateItem`。
+
+**产物**
+
+- `core/designsystem/.../navigation/LwqNavSlide.kt`（新）：`LwqNavSlide` + `sign` + `lwqNavSlide` + `depthOf`
+- `core/designsystem/.../components/LwqOverlayHost.kt`（新）：`LwqOverlayPhase` / `LwqOverlayState` / `LwqAnimatedDialogHost` / `Modifier.lwqOverlayGuard`
+- `core/designsystem/.../components/LwqDialogSheet.kt`、`LwqSettings.kt`（下拉）：改用宿主，自身只留排版与视觉
+- `feature/tasks/.../TaskList.kt`、`TaskListDrag.kt`、`TaskEditorSheet.kt`；`feature/corpus/.../CorpusScreen.kt`
+- `app/.../BaokuApp.kt`：四条 transition 改调 `lwqNavSlide`
+- 测试：`LwqNavSlideTest`（21 例）、`LwqOverlayHostTest`（9 例）、`TaskListDragTest`（10 例）
+- `ARCHITECTURE.md` 3.5 / 4.1 / 4.2、`BACKLOG.md`、`PROGRESS.md`
+
+**怎么验的**
+
+- 单测 **179 例 / 16 份 XML / 0 failures / 0 errors / 0 skipped**（`2026-11-26T00:47:09Z` → `00:47:18Z`）。分布：`core:calendar` 36、`core:data` 23、`core:designsystem` 30（NavSlide 21 + OverlayHost 9）、`core:reminder` 56、`feature:calendar` 21、`feature:corpus` 3、`feature:tasks` 10。
+- 主门禁：`:app:assembleDebug` + `:app:lintDebug :core:designsystem:lintDebug :feature:tasks:lintDebug :feature:corpus:lintDebug :feature:calendar:lintDebug :feature:settings:lintDebug`，带 `--offline --no-build-cache --rerun-tasks`，**BUILD SUCCESSFUL**，516 actionable tasks 全部 `executed`（没有一条从缓存取）。`git diff --check` 通过。
+- Lint：app `0 errors, 2 warnings`，两条都是**既有**的 Manifest warning——`AndroidManifest.xml:10` 的 `UnusedAttribute`（`enableOnBackInvokedCallback`，仅 API 33+ 生效而 minSdk 26）与 `AndroidManifest.xml:7` 的 `MissingApplicationIcon`；`feature:tasks` / `feature:calendar` / `feature:settings` `No issues found.`，`core:designsystem` `0 errors, 8 warnings, 2 hints`，`feature:corpus` `0 errors, 0 warnings, 1 hint`。
+- **PropertyEscape 那条红是假的，原因查清了**：`gradle.properties` 第 2 行最终是 `org.gradle.java.home=E\:\\Android Studio\\jbr`。旧报告里的红来自 `lintAnalyzeDebug` 的缓存 incident——任务被判 UP-TO-DATE 后，报告仍用**当前**文件文本把旧结果重新渲染了一遍，于是把已修好的转义当成新错误。清掉 lint 中间产物、让缓存真实重算之后是 0 error。**所以既不能把那条红写成"检测器建议无效"，也不能把缓存的 UP-TO-DATE 当成一次独立复算的证据**——重算必须真的跑过。
+- 装机：`app-debug.apk` 与从设备回拉的 `app/build/validation/r49/base.apk` SHA256 同为 `8C232B55AD9135BD6BA261FC23B1013C941215A5DE9C3BD7FFBCBB31E7933D50`，16,447,272 字节。设备 `9f0b9bce`（Android 17 / HyperOS 4，1120×2436 / 480dpi），`pm install -r -t` Success，`pm path` 指向本次安装的 `/data/app/~~izvGdBjzRx5qxBAI9Xmkfw==/com.lwq.baoku-41kwrm4Mffu2REYlcRlFqw==/base.apk`；装完起的那个进程 pid 27590 从首次检查到最后一次检查一直没变，会话内没有 force-stop、也没有二次安装。
+- 真机证据目录 `app/build/validation/r49/20261126-091203/`（`manifest.json` + `actions.log` + 帧与 dump）。三个 scale 设 10 慢放后抓中间帧，覆盖：跳格 tab（含跳过 toolbox 的 3→1）、快速连切 tab（双切与三连切）、任务详情与工具路由的 push/pop、玻璃球拖动与 CANCEL、浮层入退场 / BACK / 蒙层 / 键盘、完整关闭后草稿重开为空、`SelectRow` 下拉、Compact/Medium/Expanded 三档、任务同槽落位与拖拽取消。
+- 收尾：设备恢复 Miuix / System / Floating / glass=true，物理 1120×2436 / 480dpi 无 override，三个 scale 回 1；待办 8 项、语料 0 条、任务顺序与安装前一致；`logcat -b crash` 本轮 0 行；`r49*` 设备临时文件清零（`/data/local/tmp` 与 `/sdcard` 各 0 条）。
+
+**限缩（必须照这个说，不许淡化）**
+
+- **S6-B「退场中重开保留草稿」真机 not-covered**。`Closing` 阶段 Dialog 窗口仍覆盖全屏、吞掉底层 FAB 的点击，那一下只触发幂等 dismiss；没有任何用户可达的手势能把 `visible` 翻回 true。`LwqOverlayHostTest` 第 5 / 6 / 8 例覆盖了 `Closing → Opening` 状态机，但那是宿主的 JVM 用例，**不是草稿 UI 的真机证据**。
+- **真实跨槽换序落库、Corpus 的 `animateItem` 增删、空态 ↔ 非空态，都没有做真机数据写测**。本轮只做了同槽落位与拖拽取消，不得写成通过。
+- **Medium / Expanded 仍是手机 `wm size` 模拟**：Medium = `1920×2436` 模拟 640dp，Expanded = `3200×2436` 模拟 1066dp，都不是真实平板。
+
+**证据复核说明**（独立帧复核发现，原始证据文件一个字没改）
+
+- `manifest.json` 的 `S1-A` 把 `action` 字段方向写反了：图像、`expected`、文件名（`s1_a_tasks_to_settings_*`）三者都是 tasks→settings，只有 `action` 写成了 settings→tasks；该帧的偏移实测约 40px，不是 `actual` 里写的 ~52px。
+- `s4_a_release_settled.png` 名字不准确：它是 UP 之后 1.76s 的过渡帧，不是落定帧。最终路由是日历这件事由后续的 `ui_s4_a_after2.xml` 支撑。
+- `s8_restored_compact.*` 是当天的**空态**，只能证明 Compact 布局；Compact 下 8 项列表要看 `final_home.*` / `ui_final_tasks.xml` 这类稳定帧。
+
+**遗留**
+
+- 上面三条限缩本身就是遗留：S6-B 要在设备上覆盖，只能加一个 debug-only 触发器，或者接受"只有宿主 JVM 证据"。
+- 本轮改动未提交。
+
+---
+
+## 2026-11-25 · 第 48 轮｜工具箱统一排版与自适应网格
+
+工具箱里日历与语料库两张卡同为 `ToolCard`，但描述自然行数不同（一张两行、一张一行），真机 bounds 高度差到约 115dp 与 99dp，同一行一高一矮。这轮把卡片排版钉成一份骨架，列数也从写死两列改成随宽度自适应。
+
+**做了什么**
+
+1. **卡片统一视觉层级**：40dp × 40dp 图标容器（`tokens.colors.primaryContainer` 底 + `tokens.shapes.medium` 圆角，容器内居中 24dp `primary` 图标）→ 12dp → 单行标题（16sp / `SemiBold` / `Ellipsis`）→ 4dp → 两行描述（12sp / `textSecondary` / `lineHeight = 18.sp` / `minLines = 2` / `maxLines = 2` / `Ellipsis`）。**不写死卡高**：等高来自每张卡相同的行数，字体放大时高度按行高自然增长，而不是被固定 dp 裁掉。
+2. **`LwqText` 新增可选 `minLines: Int = 1`** 并透传给 `BasicText`。参数放在列表末尾，默认值等于旧行为，其他参数语义未变——只有明确要"底线行数"的调用方才受影响。
+3. **列数改为宽度函数**：`GridCells.Fixed(2)` → `GridCells.Adaptive(minSize = 160.dp)`。Compact 仍两列，宽屏按可用宽度增列，避免把两张卡拉成超宽块；装不下两个 160dp 单元格时退化为单列（有意行为）。`contentPadding`（14dp 左右 / 2dp 顶 / `LocalBottomBarInset + 24dp` 底）、10dp 行列间距、空状态、标题区、点击与导航行为、`ToolEntry` 抽象全部保留，`feature:toolbox` 仍不认识任何具体工具。
+4. **契约文档同步**：ARCHITECTURE 新增 3.0「工具箱入口排版契约」；BACKLOG 第 5 节的「2 列网格」与落地结果同步为自适应语义；`ToolEntry.description` 的 KDoc 从"一行"改为"工具卡两行描述槽内的简短用途说明，溢出省略"；`ToolboxScreen` 类 KDoc 去掉写死的 "Two columns"。
+
+**产物**
+
+- `core/designsystem/.../LwqText.kt`：可选 `minLines`
+- `feature/toolbox/.../ToolboxScreen.kt`：`GridCells.Adaptive(minSize = 160.dp)` + `ToolCard` 统一骨架
+- `core/feature-api/.../ToolEntry.kt`：仅 `description` 的 KDoc（接口未变）
+- `ARCHITECTURE.md` 3.0、`BACKLOG.md` 第 5 节、`PROGRESS.md`
+
+**怎么验的**
+
+- 构建与测试：`:app:assembleDebug` BUILD SUCCESSFUL，产物 SHA256 `C8A9B2D7417C1B1F3CF97185665804ED5AE705730A819BC28303B1AB52ED2D13`（16,475,297 字节）；单测 **139 例 / 0 失败 / 0 错误 / 0 跳过**（`:core:data` 23、`:core:calendar` 36、`:core:reminder` 56、`:feature:calendar` 21、`:feature:corpus` 3）。
+- Lint：`:core:designsystem:lintDebug :feature:toolbox:lintDebug` BUILD SUCCESSFUL；toolbox **0 issues**，designsystem 只有 8 条既有 warning + 2 hints，均不在本轮改动文件。
+- 真机 `9f0b9bce`（Android 17 / HyperOS 4，1120×2436 / 480dpi），`adb push` + `pm install -r -t` 覆盖安装（`adb install` 仍会被 `INSTALL_FAILED_USER_RESTRICTED` 拒）。证据（compact 两皮肤 / medium / expanded / restored 各一份 png + xml）落在 `build/verification/round48`，用 `read_image` 肉眼复核 5 张截图：卡片对齐、图标/标题/描述三段层次清楚、无裁切、无重叠、无异常留白。
+- Compact：Miuix 两卡 `[42,336][545,642]` / `[575,336][1078,642]`，Material3 逐像素相同；均 503×306px = 167.7×102dp。
+- Medium：`[270,336][786,642]` / `[816,336][1332,642]`，516×306px = 172×102dp，3 列容量、第 3 槽空。
+- Expanded：`[270,336][824,642]` / `[854,336][1408,642]`，554×306px ≈ 184.7×102dp，5 列容量。三档卡高一致（102dp），Rail 与底栏按档位正确。
+- 交互：两张卡各点一次 → 进对应工具 → 页面返回回网格，没有重跑第 47 轮的完整返回链路。
+- 状态：初态 Miuix，Material3 测完恢复；theme System / nav Floating / glass true 未动；`wm size reset` 回到 1120×2436、无 Override；待办 8 项 / 语料 0 条不变，`logcat -b crash` 全程 0 行，`pidof com.lwq.baoku` 存活，最终停在工具箱网格，设备临时文件已清理。
+
+**遗留**
+
+- 极窄屏装不下两个 160dp 单元格时 Adaptive 会退成单列，这是有意的列数策略，不是缺口。
+- **没有真实平板**：Medium / Expanded 仍是手机 `wm size` 模拟，别把结论说成"真机三档都验过"。
+- 本轮改动未提交。
+
+---
+
+## 2026-11-25 · 第 47 轮｜工具页返回键与全局页面层级契约
+
+第 46 轮结束时的「返回正常」其实只覆盖了系统返回手势与路由栈。这轮把"哪些页有返回键"从口头共识变成契约：**一级页**（待办 / 主栏日历 / 工具箱网格 / 设置）不画页内返回键，其中主栏日历与工具箱网格的底栏必须可见；**下级页**（工具首页、日视图、待办详情、设置二级页）必须有可见返回，且底栏隐藏。
+
+**做了什么**
+
+1. **沉浸只负责隐藏底栏，不再兼任"有返回"**。`ToolEntry` 的 `immersiveRoutes` 默认值改成 `setOf(toolRoute(id))`——任何工具首页天然进沉浸集合，`toolbox/*` 不会再因为漏声明而露出底栏。但沉浸**不等于**有返回键：可见返回由工具自己的 Screen 画，`CalendarScreen(onBack: (() -> Unit)?)` 与 `CorpusScreen(onBack: () -> Unit)` 都是在标题行左侧挂一个 `contentDescription = "返回"` 的 `LwqIconButton`，`onClick` 走 `popBackStack()`。这条分工写死，是为了避免以后有人以为改 `immersiveRoutes` 就能长出返回键。
+2. **日历的双入口差异显式化**。主栏日历是 `CalendarFeature`，`immersiveRoutes = setOf(CalendarDayRoute)` 且 `onBack = null`，所以月视图必须保持无返回、底栏可见；工具箱日历是 `CalendarTool`，`immersiveRoutes = setOf(toolRoute(id), ToolboxCalendarDayRoute)` 并给 `CalendarScreen` 传非空 `onBack`，月视图才有返回、底栏才隐藏。同一个 `CalendarScreen` 两种形态，靠参数和路由集合分开，不是两套 UI。
+3. **语料库把 `onBack` 改成必填**，杜绝"忘了传就静默没有返回"。
+
+**产物**
+
+- `core/feature-api/.../ToolEntry.kt`：`immersiveRoutes` 默认值 + `toolRoute(id)` 构造器
+- `feature/calendar/.../CalendarFeature.kt`：`CalendarFeature` / `CalendarTool` 的路由集合与 `onBack`；`CalendarScreen.kt`：可选 `onBack`（传 `null` 就是主栏那份无返回的原始形态）与标题行返回按钮。日视图 `CalendarDayScreen` 的必填 `onBack` 是既有实现，本轮没改它。
+- `feature/corpus/.../CorpusScreen.kt`：`onBack` 必填 + 返回按钮
+- `feature/calendar/src/test/.../CalendarPageHierarchyContractTest.kt`（5 例）、`feature/corpus/src/test/.../CorpusToolRouteContractTest.kt`（3 例）
+- `BACKLOG.md`（第 5 节第 7 条回写真机结论、第 321/325 行措辞修正）、`PROGRESS.md`、`ARCHITECTURE.md` 3.2
+
+**怎么验的**
+
+- 单测：`:feature:calendar` **21 例**（既有 DayMark 6 + DayMonth 5 + DayTaskNav 5，新增 PageHierarchy 契约 5）、`:feature:corpus` **3 例**（全新增），合计 **24 例，0 失败 / 0 错误 / 0 跳过**；`:app:assembleDebug` BUILD SUCCESSFUL，产物 `app-debug.apk` SHA256 实测 `AEB8E7CA63D0CB68DAF4782F98A83B602738DE33C78E21BFEE1725D0C86D0DB5`（16,541,136 字节）。
+- 真机 `9f0b9bce`（Android 17 / HyperOS 4，1120×2436 / 480dpi），`adb push` + `pm install -r -t` 覆盖安装（`adb install` 会被 `INSTALL_FAILED_USER_RESTRICTED` 拒），`force-stop` 冷启动后逐页 `uiautomator dump` 核对 nodes 的 bounds / content-desc，点击坐标一律取自当次 dump。
+- 一级页：工具箱网格「工具箱」`[60,188][303,294]`、两张卡 `[42,336][545,680]` / `[575,336][1078,632]`，无 `content-desc="返回"`，底栏四项在；主栏日历同样无返回、底栏在。
+- 语料库：返回按钮 `[75,215][141,281]`、标题 `[192,195][435,301]`，两者不相交，底栏四入口全部消失；**点返回**回网格（两卡 + 底栏恢复），**按系统 BACK** 也回网格。新增语料编辑器打开后不输入不保存，系统返回先收键盘（`mInputShown=false` 后浮层高度从 `[0,140][1120,1367]` 撑到 2436）、再收起浮层，页面仍停在语料库——「键盘先退、浮层再退、页面最后退」三级消费成立。
+- 工具箱日历：返回 `[75,215][141,281]`、标题 `[192,195][354,301]`、「今天」`[952,221][1036,276]` 三者互不相交，底栏消失；点 25 日进日视图（有返回、无底栏），系统 BACK 回月视图（仍有返回），点返回回网格；再进一次直接按系统 BACK 也回网格。
+- 主栏日历：无返回、底栏在；点 25 日进日视图（有返回、底栏隐藏）；点返回回主栏日历，返回键保持消失、底栏恢复。另在 24 日（5 条待办）走通三级链路：日视图 → 待办详情（有返回、编辑、删除）→ 返回回日视图 → 返回回主栏日历；25 日 0 条待办，属"未触发"而非异常。
+- 数据保全：安装前待办「全部」**8 项**（Buy milk / Task Alpha ×2 / Task Omega / FarDate / Distant / KbTest / LightTest）、语料 **0 条**（「还没有语料」），验收完毕后复核仍是 8 项与 0 条；全程未 `pm clear`、未卸载、未改设置权限、未动待办与语料。
+- 崩溃：`logcat -b crash` 安装前 0 行，全程结束仍 **0 行**，进程 `pidof com.lwq.baoku` 存活。设备 `/data/local/tmp` 本轮文件（`lwq-nav47.apk`、`lwq-nav47-ui.xml`）已按名删除。
+
+**遗留**
+
+- **Medium / Expanded 的竖排 Rail 本轮没在真机改窗口复验**，代码未改；别把本轮结论说成"两皮肤 × 三档都验过"，实际只覆盖 Compact。
+- 日视图里的待办卡点进详情这条三级链路依赖当日本身有待办；25 日为空所以走的是 24 日，属导航验证，没有造数据。
+- 本轮新增返回按钮只落在工具首页；日视图、待办详情、设置二级页沿用既有实现（`CalendarDayScreen` 的必填 `onBack`、待办详情自带返回、`ThemeSettingsRoute` 沉浸 + 自带返回），本轮未统一。
+
+---
+
+## 2026-11-25 · 第 46 轮｜M7 改向落地：语料库，替代做不成的历史剪贴板
+
+M7 原需求是「历史剪贴板」。四轮真机探针把那条路证死了：系统按焦点逐个过滤 listener，`READ_CLIPBOARD` appops 放开到 allow（package 级、uid 级都试）无效，后台唤醒另被 HyperOS 拦掉。YG 据此拍板改向：**语料收藏库，自己往里写，按条分开**。这轮把它落成工具箱的第二个真实工具。
+
+**做了什么**
+
+1. **数据层新增 `corpus` 表**。`CorpusEntity(id, text, note, createdAt, updatedAt, deletedAt)`，软删规则与 task 一致；`LwqDatabase` 升 **v2** 并带 `Migration(1, 2)`——纯 `CREATE TABLE` 加两个索引，**不碰任何既有列**，`fallbackToDestructiveMigration` 依旧不存在。`schemas/.../2.json` 由 KSP 生成并入库，逐字段与 Migration 核对一致。
+2. **`CorpusRepository` 是独立接口**，没有塞进 `TaskRepository`：语料没有完成态、截止、提醒，混进待办仓库只会让两套语义互相污染。写入只做 trim 与空串拒绝；**没有过期清理、没有敏感识别**——每条都是用户主动存下的，留不留由用户决定。
+3. **新模块 `:feature:corpus`**：`CorpusTool` + 列表 + 底部编辑弹层。一条一张卡（正文、可选备注、时间），操作是复制 / 编辑 / 删除；单条删除与清空全部都要二次确认。**唯一的剪贴板动作是写**——点「复制」把正文放回系统剪贴板；不注册 listener，不申请任何权限，不联网。
+4. **装配成本终于有实测**：`settings.gradle.kts` 一行 include、`app/build.gradle.kts` 一行 implementation、`BaokuApp.kt` 的 `toolEntries` 加一项；`:feature:toolbox` 与 `:feature:calendar` **一行没改**，网格自动变成 2 个。比 BACKLOG 原话「只花一行」多出两行构建脚本，已回写进第 5 节验收第 3 条。
+
+**产物**
+
+- `core/database/.../CorpusEntity.kt`、`CorpusDao.kt`、`LwqDatabase.kt`（v2 + Migration）、`schemas/.../2.json`
+- `core/data/.../model/CorpusEntry.kt`、`CorpusMapping.kt`、`CorpusRepository.kt`
+- `feature/corpus/`：`build.gradle.kts`、`CorpusFeature.kt`、`CorpusViewModel.kt`、`CorpusScreen.kt`、`CorpusEditorSheet.kt`
+- `core/data/src/test/.../RoomCorpusRepositoryTest.kt`（8 例，Robolectric + 内存 Room）
+- `settings.gradle.kts`、`app/build.gradle.kts`、`BaokuApp.kt` 各一行装配
+- `BACKLOG.md`（M7 段改写为语料库并保留探针结论）、`ARCHITECTURE.md`（模块树登记）
+
+**怎么验的**
+
+- `:app:assembleDebug` BUILD SUCCESSFUL，新模块一次通过。
+- 真机 `9f0b9bce`（Android 17 / HyperOS 4），`pm install -r` 保留数据覆盖安装。
+- 新增 AlphaOne、BetaTwo → 副标题「2 条 · 最新在最上面」，BetaTwo 在上，倒序正确。
+- 点「复制」→ **系统自己弹出「编辑剪贴板内容 / BetaTwo」浮层**，这是系统侧证据，不是应用自证。
+- 编辑 AlphaOne 存成 AlphaOneX，`am force-stop` 后重开，两条都在、顺序不变。
+- 同一台机器上待办「全部」仍是 **8 项**，v1→v2 迁移没丢数据。
+- 单条删除与清空都有二次确认；取消后条目仍在，确认后条数正确；清空后再新增 FinalCheck 正常，功能没被清空破坏。
+- 验收用的语料已全部清空，设备 `/data/local/tmp` 的安装包与 dump 已删，未触碰任何设置与待办数据。
+- 列表随后从 `verticalScroll + forEach` 换成 **`LazyColumn + items`**（对齐待办列表，条目多了不整页重组），重新装机复验：空库四段文字的 y 区间两两不相交（294<312、360<744、799<817），三张卡片同样不重叠，Third/Second/First 顺序正确；复制后**系统剪贴板编辑页实测内容就是 `Third`**（`com.miui.contentextension/.clipboard.EditActivity`，logcat + 浮层 dump 双证据）。
+- `core:data` 单测 **23/23，0 失败 0 错误 0 跳过**：既有 15 例零回归，新增 `RoomCorpusRepositoryTest` 8 例——倒序、trim、空白正文/空白编辑拒绝、`updatedAt` 刷新而 `createdAt` 不动、软删留墓碑、删除后编辑不复活、清空只数活行且幂等。
+
+**遗留**
+
+- **语料不参与导出与云同步**。`exportJson()/importJson()` 和 WebDAV 都只走 `TaskRepository`，DAO 查询也只碰 `task` 表——别假设语料已经被备份了，要进备份得单独做。
+- 软删墓碑目前没有同步方消费，只是为了与 task 保持同一套规则；若以后确定语料永不同步，可以简化成真删。
+- 搜索、图片、云同步、自动过期仍不在范围内，没有顺手加。
+
+---
+
+## 2026-11-25 · 第 45 轮｜M4 四片收尾：日历含完成态、共享详情路由、多日历复合键、RRULE
+
+第 43 轮留在 BACKLOG 第 6 节里的四条 M4 尾巴——日视图跳详情、完成态进月视图、`rrule` 映射、多日历写同一任务——这轮一次做掉。性质要说清楚：四片都是**代码与契约层面的收口，JVM 单测级别**，没有一条拿到设备证据——不是"验过了"，是"还没条件验"。
+
+**做了什么**
+
+1. **日历能看到完成态**。新增 `TaskDao.observeDueBetweenIncludingDone` 与 `TaskRepository` 同签名一条。它**与 open-only 的 `observeDueBetween` 并列，不是替换**：Today 与待办列表仍走那条只含未完成的旧查询，有专门用例守着这条语义不被顺手改坏，日历多要的只是"这天做完了几件"。月视图格子里的点改成分桶纯函数 `DayMark(open, done)` 产出的**双色点**：最多 3 个、open 在前、open 用主色、done 用主色 35% 透明度。分两色是这个需求的一半：完成态要看得见，但不能和"还有事要做"混为一谈——同色只靠位置区分，一眼扫过去就会被读成"今天有 3 件待办"。
+2. **系统日历写入只喂 open，移除喂全集**。`CalendarSyncSheet` 的签名拆成 `openTasks` 与 `revokeTaskIds`：已经做完的事不该再往系统日历里推，但"移除本月写进去的事件"必须按**含 done 的全集**算，否则刚完成的那些会永久留在系统日历里，而撤回入口本来就只有这一个。
+3. **日视图能点进详情**。`CalendarDayScreen(onOpenTask)` + `DayTaskCard` 整卡可点；两个入口（主栏 tab `calendar`、工具箱 `toolbox/calendar`）都经 `:core:feature-api` 的 `taskDetailRoute(id)` 跳 `tasks/detail/{taskId}`。`:feature:calendar` **仍然不依赖 `:feature:tasks`**——第 43 轮那道"要么加共享 route 常量、要么接受只读"的选择题，答案是前者。本轮没动 route-month 的独立查询与返回月对齐（`dayViewMonth` / `CalendarMonthStore.alignTo`）。
+4. **多日历复合键**。本地映射从 `taskId -> eventId` 升级为 `TaskCalendarKey(calendarId, taskId) -> eventId`，`SharedPreferences` 的 key 编码成 `"<calendarId>:<taskId>"`，**纯数字 key 一律视为旧键**。两条连带改动是必须的：provider 侧的 `linkedEvents()` 从 Map 改成**逐行 List**（projection 增加 `CALENDAR_ID`），否则同一个任务在多个日历里的多个事件会在聚合这一步互相覆盖——这正是旧模型"先写 A 再写 B 会改掉 A 那条"的根因；`revoke(taskIds)` 改成跨日历、**按任务计数**，失败只保留失败键、批量不中断。
+5. **旧键显式迁移**。新增 `locateEvent(eventId): EventLocation`（`Found(calendarId)` / `NotFound` / `Unknown`），迁移只有一个触发条件：真读到 `CALENDAR_ID`。读到就把旧键换成复合键，单次 `SharedPreferences.Editor` 事务里完成 remove + put，幂等；读不到——缺列、空值、查询失败、无权限——就**保留旧键，这条任务本轮既不写入也不新建**。宁可少写一条事件，也不猜一个日历、不删键、不先建后查：猜错的代价是往用户不相干的日历里塞事件，或者把还活着的事件变成孤儿。事件已经在别的日历里时，迁移键并跳过 create，避免同一任务出现两条。
+6. **`rrule` 落到系统日历**。`CalendarEventDraft.rrule` 原样复制 `Task.rrule`：不 trim、不校验、不重算 `COUNT`——我们不是重复规则的解析器，规则文本怎么来怎么去。有规则写 `RRULE` + `DURATION`（`PT<秒>S`）、`DTEND` 置 NULL；移除规则时 `RRULE`/`DURATION` 置 NULL、恢复 `DTEND`。`HAS_ALARM` 恒 0，**永不写 Reminders 表**，`:core:calendar` 不依赖 `:core:reminder`。
+
+**产物**
+
+- `core/database/.../TaskDao.kt`：`observeDueBetweenIncludingDone`（与 `observeDueBetween` 并存）
+- `core/data/.../TaskRepository.kt`：同签名一条，落到 DAO
+- `feature/calendar/.../CalendarViewModel.kt`：月视图查询换含 done 版本、`DayMark` + `dayMarks()`
+- `feature/calendar/.../CalendarScreen.kt`：双色点渲染、`openTasks` / `revokeTaskIds` 两套集合
+- `feature/calendar/.../CalendarDayScreen.kt`：`onOpenTask` + `DayTaskCard` 整卡可点
+- `feature/calendar/.../CalendarFeature.kt`：两条入口都接 `taskDetailRoute(id)`
+- `core/feature-api/.../TaskRoutes.kt`：`taskDetailRoute(id)`
+- `core/calendar/.../CalendarEventLinks.kt`：`TaskCalendarKey`、`"<calendarId>:<taskId>"` 编码、`migrate`
+- `core/calendar/.../SystemCalendarGateway.kt`：`locateEvent` / `EventLocation`、`linkedEvents()` 改逐行 List
+- `core/calendar/.../CalendarSync.kt`：`locateEvent` 驱动的迁移分支、跨日历 revoke
+- `core/calendar/.../CalendarEventValues.kt`：纯函数 `eventFieldValues`
+- 测试：`core:data` 15、`core:reminder` 56（34+10+12）、`feature:calendar` 16（6+5+5）、`core:calendar` 36（Upsert 14 + Revoke 12 + Recurrence 10）
+
+**怎么验的**
+
+1. 四片**逐片串行**跑聚焦测试，每片跑完再动下一片：全绿，既有用例零删除、零跳过。
+2. 最终统一验证是主代理一次串行 Gradle 跑完全仓：**123 tests，failures/errors/skipped 全 0**，即 123/123；四模块按此序 `core:data` 15 / `core:calendar` 36 / `core:reminder` 56 / `feature:calendar` 16，加起来正好 123。同一趟 `assembleDebug`：**BUILD SUCCESSFUL in 48s**，269 actionable tasks executed；最终 APK SHA256=`C0FB1B0162B622757A7A408E1345795D6E627D86FFFD73210F340A0B168A9A35`。
+3. Recurrence 的断言走的是纯函数 `eventFieldValues` 返回的 Map，不是设备上的 `ContentValues`（理由见 ARCHITECTURE §3.4「重复规则怎么落到系统日历」）。
+
+**遗留**
+
+- 第 43 轮三条尾巴在本轮闭环：日视图不能跳详情（第 3 点）、已完成任务不进月视图（第 1 点）、`rrule` 未映射到系统日历（第 6 点）。
+- M4 四项 **UNVERIFIED**，共同点是"只有 JVM 证据、没有设备证据"：
+  1. 真实 `CalendarContract` 是否接受 `DURATION` 形式的重复事件、是否忽略我们置 NULL 的 `DTEND`——两者都只是照契约写，没在 MIUI 日历上回读过；
+  2. 移除规则后在系统日历 App（尤其 MIUI）里是否**立刻**变回一次性事件；
+  3. 多日历迁移在真实 provider 上（缺 `CALENDAR_ID` 列、无权限）的实际表现——fake 能造这两个分支，真 provider 会不会回空值还是抛异常没验；
+  4. `migrate` 的单次 `edit()` 原子性只有代码保证（测试跑在 fake 上），真实 `SharedPreferences` 落盘时序未验。
+- 系统日历写入现在**只认识 open**：一条在写成之后才完成的任务，得靠"移除"才会从系统日历里消失，没有"改写成已完成状态"这种表达。
+
+---
+
+## 2026-11-25 · 第 44 轮｜M3 真机提醒闭环：A–K 验收、数据保全与两项 UNVERIFIED
+
+M3 的提醒链路这轮在真机上闭环。A–K 十一条验收：九条 VERIFIED，两条 UNVERIFIED——那两条**不是"没测"，是平台把可观测性堵死了**，这里照实写清为什么没法分辨。同一轮把本轮造的夹具清干净，并逐字段确认用户的既有数据一个字节没变。
+
+**做了什么**
+
+1. **跑完验收矩阵 A–K**，全部 VERIFIED。值得单说的几条：C 覆盖「编辑保存 → DB 与详情页一致」的更新链路；F 覆盖一次性任务的完成与重复任务的推进；G 覆盖列表与详情两侧的完成/取消完成；H 覆盖编辑里移动提醒时间、以及删掉任务后 alarm 真的消失；I 覆盖 force-stop 后重排恢复；J-1 记下了 `TIME_SET` 被拒的原文；K 覆盖"过去的提醒不补发"在保存、重排、启动三条路径上一致。其余 A、B、D、E 四条同样 VERIFIED，此处不复述。
+2. **复核关键语义**（不是推理，是实测）：提醒只在 open + `reminderAt` 非空 + 时间在未来 + 有精确闹钟权限四条同时成立时才排程；重复任务完成时**推进同一行**（`COUNT` 递减、`dueAt` 前进、`doneAt` 仍为 null），耗尽才标记 done；过去的提醒**不补发、也不降级成 inexact**。
+3. **夹具清理**：只删本轮造的 `LWQ_M3_20261124_*`（id 19–26）——UI 软删 7 条 + 按 `id BETWEEN 19 AND 26` 硬删补齐。
+4. **数据保全取证**：用户既有 **17 行（id 1–13、15–18，DB 里本来就没有 id 14）逐字节未变**，14 列全字段比对通过。终态 alarm 0、通知 0。
+5. **权限恢复到初态**：`POST_NOTIFICATIONS granted=false` 且 flags 含 `USER_FIXED`、`SCHEDULE_EXACT_ALARM=default`；应用内文案逐字回到"未允许 · 点击请求授权" / "未允许 · 提醒不会触发，点击授权"。
+
+**产物**
+
+- 本轮**没有重建 APK**：全程用同一份 debug 包（SHA256 `88734FD1…995F76A`），保证验收对象固定。
+- 产物是证据本身：一份 A–K 矩阵的逐条结论、夹具清理与权限回滚（可逆、幂等），以及下面两条 UNVERIFIED 的取证过程。
+
+**怎么验的**（真机 Xiaomi M610BB / HyperOS 4 / Android 17 API 37，serial 9f0b9bce）
+
+1. **F 的 Stale 重放没有证据**（UNVERIFIED 之一）。用 `am broadcast` 打 `exported=false` 的 `ReminderActionReceiver` 时，系统**没有**拒绝：`result=0`，只打印了 Enqueued。但应用侧零执行。反向对照用**当前正确 dueAt**重放一次，同样零写入——两条路径表现一致，所以**无法区分"广播没被收到"和"Stale 判断生效"**。要分辨得能读到接收器的调用计数，这台 ROM 上拿不到。
+2. **J 的 `ReminderRestoreReceiver` 没有跑过**（UNVERIFIED 之二）。HyperOS 直接拒绝 `MY_PACKAGE_REPLACED` 自启动，原文 `process is not permitted to auto start`。重排实际是这么发生的：SystemUI 以 top-activity 把进程拉起来，进程启动 IO 里的 `rescheduleAll` 完成重排。也就是说 I 那条"重排恢复"验到的是**启动路径**，不是重启广播路径。
+3. 上面两条之外的九条，逐条在设备上看到了预期结果（含 `logcat` 与 `dumpsys alarm` 取证）。
+
+**遗留**
+
+- **UNVERIFIED 1｜F 的 Stale 重放**：`exported=false` 的接收器在 shell 广播下既不被系统拒绝、也不产生可观测的拒绝痕迹，而正确 dueAt 的反向对照同样零写入，所以 Stale 生效与否在设备上不可判。结论只能停在"代码里有这道判断，设备上无法证伪"。
+- **UNVERIFIED 2｜J 的 `ReminderRestoreReceiver`**：MIUI/HyperOS 不允许 `MY_PACKAGE_REPLACED` 自启动，这条接收器的重排逻辑**无法在 MIUI 上实证**。
+- **这是产品风险，不只是测试缺口**：既然升级广播被系统掐掉，**后台静默升级后提醒可能一直不恢复，直到用户下次打开应用**。当前靠应用启动时 `rescheduleAll` 兜住，用户视角就是"升级完当天没响，打开一次才响"。
+- 三条已知瑕疵，实测存在、**非本轮引入**：HyperOS 折叠态通知不渲染 action，必须长按展开才看到真正的「完成」按钮；点通知本体后 `AUTO_CANCEL` 不生效，通知留在栏里；页面重建后 `notificationDenied` 归零，硬拒绝下仍显示"点击请求授权"，但再点系统不弹框。
+- 第 43 轮遗留的三条 M4 尾巴不在本轮范围内，已于第 45 轮一起闭环（见上一条）。
+
+---
+
 ## 2026-11-24 · 第 43 轮｜M4 日历工具：月/日视图 + 系统日历单向写入
 
 按 BACKLOG 第 6 节开工 M4。日历从占位页变成能用的工具，系统日历那一路从字段到事件全程真机取证。顺带修掉一个第 40 轮埋下的静默缺陷：**工具的 `immersiveRoutes` 在这之前是死代码**。

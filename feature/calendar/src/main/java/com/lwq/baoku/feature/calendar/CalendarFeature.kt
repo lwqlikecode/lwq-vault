@@ -7,6 +7,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.lwq.baoku.core.featureapi.FeatureEntry
 import com.lwq.baoku.core.featureapi.ToolEntry
+import com.lwq.baoku.core.featureapi.taskDetailRoute
 import com.lwq.baoku.core.featureapi.toolRoute
 import java.time.LocalDate
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -41,6 +42,7 @@ class CalendarFeature : FeatureEntry {
         builder.calendarDayDestination(
             pattern = CalendarDayRoute,
             navController = navController,
+            onOpenTask = { id -> navController.navigate(taskDetailRoute(id)) },
         )
     }
 }
@@ -62,18 +64,25 @@ class CalendarTool : ToolEntry {
     override val order = 0
 
     /**
-     * The toolbox aggregates this into its own `immersiveRoutes`, so `:app` never learns that a
-     * tool has a second-level page. This is the first tool to declare one.
+     * Both the entry page and the day view are sub-pages here: `toolbox/calendar` is pushed from
+     * the grid and `toolbox/calendar/day/{date}` from it, so each one hides the bottom bar in
+     * Compact and paints its own back action. The main-bar tab is a first-level page — its
+     * `calendar` route stays out of the set, which is exactly the difference between the two
+     * doors onto the same screen.
      */
-    override val immersiveRoutes = setOf(ToolboxCalendarDayRoute)
+    override val immersiveRoutes = setOf(toolRoute(id), ToolboxCalendarDayRoute)
 
     override fun registerGraph(builder: NavGraphBuilder, navController: NavHostController) {
         builder.composable(toolRoute(id)) {
-            CalendarScreen(onOpenDay = { navController.navigate(toolboxCalendarDayRoute(it)) })
+            CalendarScreen(
+                onOpenDay = { navController.navigate(toolboxCalendarDayRoute(it)) },
+                onBack = { navController.popBackStack() },
+            )
         }
         builder.calendarDayDestination(
             pattern = ToolboxCalendarDayRoute,
             navController = navController,
+            onOpenTask = { id -> navController.navigate(taskDetailRoute(id)) },
         )
     }
 }
@@ -83,10 +92,15 @@ class CalendarTool : ToolEntry {
  *
  * Shared because the two hosts differ only in their route prefix; the screen itself is one
  * composable reading one store.
+ *
+ * [onOpenTask] is passed in rather than built here so both hosts route to the same target, and so
+ * the route string stays the `core:feature-api` contract instead of a literal in this module:
+ * `:feature:calendar` must not depend on `:feature:tasks`.
  */
 private fun NavGraphBuilder.calendarDayDestination(
     pattern: String,
     navController: NavHostController,
+    onOpenTask: (Long) -> Unit,
 ) {
     composable(
         route = pattern,
@@ -97,6 +111,10 @@ private fun NavGraphBuilder.calendarDayDestination(
         val date = entry.arguments?.getString(CalendarDayArg)
             ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
             ?: LocalDate.now()
-        CalendarDayScreen(date = date, onBack = { navController.popBackStack() })
+        CalendarDayScreen(
+            date = date,
+            onBack = { navController.popBackStack() },
+            onOpenTask = onOpenTask,
+        )
     }
 }

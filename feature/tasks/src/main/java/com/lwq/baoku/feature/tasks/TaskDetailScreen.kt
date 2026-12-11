@@ -43,6 +43,8 @@ import com.lwq.baoku.core.designsystem.components.LwqSheetPosition
 import com.lwq.baoku.core.designsystem.components.LwqText
 import com.lwq.baoku.core.designsystem.navigation.LocalBottomBarInset
 import com.lwq.baoku.core.designsystem.theme.LocalLwqTokens
+import com.lwq.baoku.core.reminder.taskReminders
+import java.time.ZoneId
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
@@ -80,14 +82,28 @@ internal fun TaskDetailContent(
     val tokens = LocalLwqTokens.current
     val context = LocalContext.current
     val repo = remember { taskRepository(context.applicationContext) }
+    val reminders = remember { taskReminders(context.applicationContext) }
     val scope = rememberCoroutineScope()
     val task by remember(taskId) {
         repo.observeById(taskId)
     }.collectAsStateWithLifecycle(initialValue = null)
 
-    var editing by remember { mutableStateOf(false) }
-    var confirmingDelete by remember { mutableStateOf(false) }
+    var editorOpen by remember { mutableStateOf(false) }
+    // The row the sheet renders is snapshotted when it opens. Reading the live flow instead
+    // would rewrite the card the moment the save lands — or blank it while the exit plays,
+    // since a deleted row arrives as null.
+    var editorTask by remember { mutableStateOf<Task?>(null) }
+    var deleteOpen by remember { mutableStateOf(false) }
+    var deleteTask by remember { mutableStateOf<Task?>(null) }
+    // What a completion attempt answered when it did not simply work. The row is unchanged in
+    // those cases, so the page has to say why instead of looking like a dead button.
+    var notice by remember { mutableStateOf<String?>(null) }
     val inset = LocalBottomBarInset.current
+
+    /** One path for both the checkbox and the button, so they can never disagree. */
+    val onToggleDone: (Task, Boolean) -> Unit = { target, done ->
+        scope.launch { notice = applyDone(repo, reminders, target, done) }
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -110,12 +126,18 @@ internal fun TaskDetailContent(
             if (current != null) {
                 LwqIconButton(
                     icon = MiuixIcons.Regular.Edit,
-                    onClick = { editing = true },
+                    onClick = {
+                        editorTask = current
+                        editorOpen = true
+                    },
                     contentDescription = "编辑",
                 )
                 LwqIconButton(
                     icon = MiuixIcons.Regular.Delete,
-                    onClick = { confirmingDelete = true },
+                    onClick = {
+                        deleteTask = current
+                        deleteOpen = true
+                    },
                     tint = tokens.colors.danger,
                     contentDescription = "删除",
                 )
@@ -140,9 +162,7 @@ internal fun TaskDetailContent(
                 Row(verticalAlignment = Alignment.Top) {
                     LwqCheck(
                         checked = current.isDone,
-                        onCheckedChange = { done ->
-                            scope.launch { repo.setDone(current.id, done) }
-                        },
+                        onCheckedChange = { done -> onToggleDone(current, done) },
                         size = 26.dp,
                         modifier = Modifier.padding(top = 6.dp),
                     )
@@ -176,66 +196,86 @@ internal fun TaskDetailContent(
 
                 Spacer(Modifier.height(24.dp))
                 LwqButton(
-                    onClick = { scope.launch { repo.setDone(current.id, !current.isDone) } },
+                    onClick = { onToggleDone(current, !current.isDone) },
                     label = if (current.isDone) "标记为未完成" else "标记为已完成",
                 )
+                if (notice != null) {
+                    Spacer(Modifier.height(10.dp))
+                    LwqText(notice.orEmpty(), fontSize = 12.sp, color = tokens.colors.danger)
+                }
                 // Clear of the floating bar; the page scrolls so nothing hides behind it.
                 Spacer(Modifier.height(inset + 24.dp))
             }
         }
     }
 
-    val current = task
-    if (current != null) {
-        if (editing) {
-            TaskEditorSheet(
-                initial = current,
-                onDismiss = { editing = false },
-                onSave = { draft ->
-                    scope.launch {
-                        repo.update(
-                            current.copy(
-                                title = draft.title,
-                                notes = draft.notes,
-                                dueAt = draft.dueAt,
-                                allDay = draft.allDay,
-                                importance = draft.importance,
-                            ),
-                        )
-                    }
-                    editing = false
-                },
-            )
-        }
-        if (confirmingDelete) {
-            LwqDialogSheet(
-                onDismiss = { confirmingDelete = false },
-                position = LwqSheetPosition.Center,
-            ) {
-                LwqText("删除这条待办？", fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                Spacer(Modifier.height(8.dp))
-                LwqText(
-                    text = "删除后不会立刻从数据库消失，而是标记为删除，等同步完成后再清理。",
-                    fontSize = 13.sp,
-                    color = tokens.colors.textSecondary,
-                )
-                Spacer(Modifier.height(18.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                ) {
-                    LwqButton(onClick = { confirmingDelete = false }, label = "取消")
-                    LwqButton(
-                        onClick = {
-                            confirmingDelete = false
-                            scope.launch {
-                                repo.delete(current.id)
-                                (onDeleted ?: onBack)?.invoke()
-                            }
-                        },
-                        label = "删除",
+    // Both sheets sit outside any `current != null` branch: they own an exit animation, and a
+    // row that disappears (deleted while the sheet is closing) must not tear the dialog out
+    // from under that animation.
+    TaskEditorSheet(
+        visible = editorOpen,
+        initial = editorTask,
+        onDismiss = { editorOpen = false },
+        onSave = { draft ->
+            val target = editorTask
+            if (target != null) {
+                scope.launch {
+                    repo.update(
+                        target.copy(
+                            title = draft.title,
+                            notes = draft.notes,
+                            dueAt = draft.dueAt,
+                            allDay = draft.allDay,
+                            importance = draft.importance,
+                            reminderAt = draft.reminderAt,
+                            rrule = draft.rrule,
+                        ),
                     )
+                    // The deadline or the lead time may have moved, so the alarm is rebuilt
+                    // from the row that was just written rather than from the editor's draft.
+                    reminders.reschedule(target.id)
                 }
+            }
+            editorOpen = false
+        },
+        // The row reference is dropped only after the sheet has left, so the card keeps
+        // rendering what was being edited for as long as it is on screen.
+        onExited = { editorTask = null },
+    )
+
+    LwqDialogSheet(
+        visible = deleteOpen && deleteTask != null,
+        onDismiss = { deleteOpen = false },
+        position = LwqSheetPosition.Center,
+        onExited = { deleteTask = null },
+    ) {
+        val target = deleteTask
+        if (target != null) {
+            LwqText("删除这条待办？", fontSize = 17.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(8.dp))
+            LwqText(
+                text = "删除后不会立刻从数据库消失，而是标记为删除，等同步完成后再清理。",
+                fontSize = 13.sp,
+                color = tokens.colors.textSecondary,
+            )
+            Spacer(Modifier.height(18.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+            ) {
+                LwqButton(onClick = { deleteOpen = false }, label = "取消")
+                LwqButton(
+                    onClick = {
+                        deleteOpen = false
+                        scope.launch {
+                            repo.delete(target.id)
+                            // Nothing to wake the user for once the row is a tombstone.
+                            reminders.cancel(target.id)
+                            (onDeleted ?: onBack)?.invoke()
+                        }
+                    },
+                    label = "删除",
+                )
             }
         }
     }
@@ -246,6 +286,7 @@ private fun DetailMeta(task: Task) {
     val tokens = LocalLwqTokens.current
     val due = task.dueLabel()
     val bucket = task.dueBucket()
+    val zone = remember { ZoneId.systemDefault() }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (due.isNotEmpty()) {
@@ -258,6 +299,19 @@ private fun DetailMeta(task: Task) {
                     else -> tokens.colors.textPrimary
                 },
             )
+        }
+        // 提醒 and 重复 read the stored columns directly: a value the user set in the editor has
+        // to be checkable here, otherwise "saved" and "silently dropped" look the same. Both
+        // rows stay absent when nothing is stored, so "no reminder" is not a permanent label.
+        if (task.reminderAt != null) {
+            MetaRow(
+                label = "提醒",
+                value = reminderLabel(task.reminderAt, task.dueAt, zone),
+                valueColor = tokens.colors.textPrimary,
+            )
+        }
+        rruleLabel(task.rrule)?.let { rule ->
+            MetaRow(label = "重复", value = rule, valueColor = tokens.colors.textPrimary)
         }
         if (task.importance != Importance.None) {
             MetaRow(

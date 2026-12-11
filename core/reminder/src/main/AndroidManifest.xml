@@ -1,2 +1,42 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Reminder notifications are posted from a broadcast receiver, not from an Activity, so
+         the runtime grant on API 33+ is requested by the settings screen later; until then the
+         absence of this permission only means "silent reminder", never a crash. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Alarms do not survive a reboot; the boot broadcast is what restores them. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- Declaring this does not grant it on API 31+: the user can revoke it, and
+         AlarmManager.canScheduleExactAlarms() is the only honest answer. USE_EXACT_ALARM is
+         deliberately not requested — it is reserved for alarm-clock-style apps. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+
+    <application>
+
+        <!-- FIRE and COMPLETE are explicit PendingIntents aimed at this component, so it never
+             needs an intent-filter and never needs to be reachable from outside the app. -->
+        <receiver
+            android:name="com.lwq.baoku.core.reminder.ReminderActionReceiver"
+            android:exported="false" />
+
+        <!-- Boot / clock / timezone / package-replacement broadcasts are implicit system
+             broadcasts: the platform only delivers them to a declared, exported receiver. The
+             filter is the minimum that set, and the handler reads no extras, so the only thing
+             an external sender can trigger is the same reschedule pass a reboot triggers. -->
+        <receiver
+            android:name="com.lwq.baoku.core.reminder.ReminderRestoreReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+    </application>
+
+</manifest>

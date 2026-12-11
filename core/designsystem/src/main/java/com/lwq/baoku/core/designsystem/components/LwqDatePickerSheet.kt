@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -118,19 +120,57 @@ fun LwqMonthGrid(
 /**
  * [LwqMonthGrid] in a sheet, for callers that are not already inside one.
  *
+ * Same lifetime rule as [LwqDialogSheet]: [visible] stays true until the exit has played out,
+ * and only then is [onExited] called.
+ *
  * @param onPick the chosen date, or null for "no due date". The caller closes the sheet.
  */
 @Composable
 fun LwqDatePickerSheet(
+    visible: Boolean,
     initial: LocalDate?,
     onDismiss: () -> Unit,
     onPick: (LocalDate?) -> Unit,
     modifier: Modifier = Modifier,
+    onExited: () -> Unit = {},
+) {
+    // Same session rule as every other overlay: the highlighted day survives an exit that gets
+    // reopened, and a sheet that finished closing starts again from [initial] next time.
+    var session by remember { mutableIntStateOf(0) }
+    key(session) {
+        LwqDatePickerSheetSession(
+            visible = visible,
+            initial = initial,
+            onDismiss = onDismiss,
+            onPick = onPick,
+            modifier = modifier,
+            onExited = {
+                session += 1
+                onExited()
+            },
+        )
+    }
+}
+
+@Composable
+private fun LwqDatePickerSheetSession(
+    visible: Boolean,
+    initial: LocalDate?,
+    onDismiss: () -> Unit,
+    onPick: (LocalDate?) -> Unit,
+    modifier: Modifier,
+    onExited: () -> Unit,
 ) {
     val today = remember { LocalDate.now() }
     var selected by remember(initial) { mutableStateOf(initial) }
 
-    LwqDialogSheet(onDismiss = onDismiss, modifier = modifier, position = LwqSheetPosition.Center) {
+    LwqDialogSheet(
+        visible = visible,
+        onDismiss = onDismiss,
+        modifier = modifier,
+        position = LwqSheetPosition.Center,
+        onExited = onExited,
+    ) {
         LwqMonthGrid(
             selected = selected,
             onSelect = { selected = it },

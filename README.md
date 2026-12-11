@@ -6,6 +6,18 @@
 
 ## 最新进展
 
+**2026-11-27 · 第 53 轮｜M5 真机云同步与真实迁移闭环**
+
+M5 已在 Android 17 真机跑通：设备既有 v2 库真实升级到 v3，17 行原任务业务字段不变；WebDAV 首次上传 17 条、无变化轮 0 上传且远端字节不变、第二写入者新增后真机下载 1 条、删除后上传墓碑。Android Keystore 配置在 force-stop 后仍可解密并连接成功，原 17 行最终保持不动，远端专用测试文件已清理。设备端 412/409 与密钥失效等异常分支仍单列为未验，详见 [PROGRESS.md](PROGRESS.md)。
+
+**2026-11-25 · 第 45 轮｜M4 四片收尾：完成态、共享详情路由、多日历复合键、RRULE**
+
+日历不再只知道"有没有事"，也不再只能看。四片一起落地：**完成态可见**——新增 `observeDueBetweenIncludingDone`（与 open-only 的旧查询并列，Today/列表语义一个字没改），月视图的点变双色，open 用主色、done 用主色 35% 透明度、最多 3 个、open 在前（完成要看得见，但不能和"还有事要做"混为一谈）；**日视图能点进详情**——卡片整卡可点，两个入口都经 `:core:feature-api` 的 `taskDetailRoute(id)` 跳 `tasks/detail/{taskId}`，`:feature:calendar` 仍不依赖 `:feature:tasks`（跨 feature 跳转是 route 契约，不是模块依赖）；**多日历复合键**——映射从 `taskId -> eventId` 升级成 `(calendarId, taskId) -> eventId`，`linkedEvents()` 改逐行返回、新增 `locateEvent` 回答事件落在哪个日历，同一任务在多个日历里各留一条事件；旧键（纯数字 key）**只有读到真实 `CALENDAR_ID` 才迁移**，读不到就保留旧键并中止该任务的写入——宁可少写一条，也不猜日历、不删键、不先建后查；**RRULE 落库**——`rrule` 原样复制到 `RRULE` + `DURATION`、清 `DTEND`，移除规则时反向恢复，`HAS_ALARM` 恒 0、永不写 Reminders。四片逐片跑聚焦测试全绿、既有用例零删除；**这四片目前只有 JVM 证据，真实 provider 行为未验**，四项 UNVERIFIED 都记在 [BACKLOG.md](BACKLOG.md) 第 7 节。
+
+**2026-11-25 · 第 44 轮｜M3 提醒链路真机闭环**
+
+提醒这条链路在真机上走完了：精确闹钟排程、通知上的完成动作、重复任务同行推进（`COUNT` 递减、`dueAt` 前进、`doneAt` 仍空，耗尽才 done）、列表与详情两侧的完成/取消完成、编辑里移动提醒、force-stop 后重排恢复、过去提醒不补发——A–K 十一条验收里**九条 VERIFIED**。收尾也做了取证：只删本轮造的夹具，用户既有 17 行**逐字节未变**（14 列全字段比对），终态 alarm 0、通知 0，权限恢复到出厂态。两条 **UNVERIFIED，原因是平台把可观测性堵死了**，不是没测：shell 广播打不进 `exported=false` 的接收器、连"没收到"和"Stale 生效"都分辨不开；HyperOS 直接拒绝 `MY_PACKAGE_REPLACED` 自启动（原文 `process is not permitted to auto start`），重排实际由 SystemUI 拉起进程后的启动 IO 完成，`ReminderRestoreReceiver` 在 MIUI 上**无法实证**——而这意味着**后台静默升级后提醒可能一直不恢复到用户下次打开应用**，这是产品风险，已进 [BACKLOG.md](BACKLOG.md) 第 7 节。
+
 **2026-11-24 · 第 43 轮｜M4 日历工具落地，并修掉一个"声明了但从不生效"的沉浸路由**
 
 日历不再是占位页：周一起始的月视图（有任务的日子打点）、点进去的日视图（自带返回箭头 + 当天卡片），以及**系统日历单向写入**——查可写日历、选目标、授权、写入，报「新建 / 更新 / 跳过 / 失败」四类结果。写入的幂等不是靠本地文件：事件上带 `customAppUri=lwq://task/<id>`，把本地映射删掉、进程重启后再写，仍然只更新不新增（真机核过 provider 里始终是 6 行）。顺带挖出一个第 40 轮埋下的静默缺陷：`:app` 用**折叠后的 tab id** 去比沉浸路由，而工具页的 route 会被折成 `toolbox`，于是工具的 `immersiveRoutes` 一条都不会生效——改用原始 route 后，日历日视图（含 `toolbox/` 前缀那条）第一次真的把底栏藏了起来。两个新坑进日志：MIUI 本地日历的 provider 值是资源键（`calendar_displayname_local`），全天事件必须是 UTC 午夜。
@@ -68,10 +80,10 @@ ARCHITECTURE 缺陷清单上挂着的四条一次做完。**拖拽边缘自动�
 
 | 项 | 状态 |
 |---|---|
-| 里程碑 | **M0 基建完成**；**M2 待办核心完成**（含导入导出）；**工具箱容器完成**（第 40 轮）；**M4 日历工具完成**（第 43 轮）；同步与提醒未开始 |
+| 里程碑 | **M0 基建完成**；**M2 待办核心完成**（含导入导出）；**工具箱容器完成**（第 40 轮）；**M4 日历工具完成**（第 43 轮，第 45 轮补齐完成态/详情路由/多日历/RRULE）；**M3 提醒真机闭环**（第 44 轮，含两项平台限制导致的无实证项）；**M5 手动 WebDAV 待办同步本地切片完成**（第 52 轮，未上机测试） |
 | 可装机 APK | `app/build/outputs/apk/debug/app-debug.apk` |
-| 功能完整度 | 待办可用：列表 / 详情 / 新建 / 编辑 / 拖拽排序 / 搜索 / 软删 / 双栏 / 导入导出；工具箱可用（网格 + 路由），内含可用的日历工具（月视图 / 日视图 / 写入系统日历）；WebDAV、提醒仍是占位 |
-| 数据 | Room `lwq-vault.db`（version 1，schema 导出至 `core/database/schemas/`，无 destructive fallback） |
+| 功能完整度 | 待办可用：列表 / 详情 / 新建 / 编辑 / 拖拽排序 / 搜索 / 软删 / 双栏 / 导入导出；提醒可用：精确闹钟 + 通知完成动作 + 重复任务同行推进（平台限制见 BACKLOG 第 7 节）；工具箱可用（网格 + 路由），内含可用的日历工具（月视图含完成态双色点 / 日视图可点进详情 / 写入与移除系统日历 / 重复规则映射）与可用的语料库（逐条收藏 / 编辑 / 复制 / 删除 / 清空全部 / 导入导出）；WebDAV 已提供手动保存 / 测试连接 / 同步、三种冲突策略，范围仅 task 与删除墓碑，密码由 Android Keystore 加密；**未上机测试** |
+| 数据 | Room `lwq-vault.db`（version 3，新增可空 `task.syncId` 唯一索引，schema 导出至 `core/database/schemas/`，无 destructive fallback） |
 | 构建 | Gradle 9.6.1 · AGP 9.4.1 · JBR 21 · compileSdk 37.2 · minSdk 26 · Kotlin 2.4.21 · KSP 2.3.14 |
 | 依赖源 | Maven 走阿里云镜像、Gradle 发行包走腾讯镜像、SDK 源为官方（实测可达）。详见 M0-VERSIONS.md §1.1 |
 | 验证设备 | 手机 M610BB（Android 17 / SDK 37）已验；平板 25053RP5CC（Android 16 / SDK 36）**按 YG 指示搁置** |

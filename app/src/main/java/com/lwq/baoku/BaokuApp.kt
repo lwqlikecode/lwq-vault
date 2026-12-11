@@ -1,6 +1,7 @@
 package com.lwq.baoku
 
 import android.app.Activity
+import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
@@ -26,9 +27,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -48,6 +47,8 @@ import com.lwq.baoku.core.designsystem.navigation.LwqNavItem
 import com.lwq.baoku.core.designsystem.navigation.LwqNavigationBar
 import com.lwq.baoku.core.designsystem.navigation.LwqNavigationRail
 import com.lwq.baoku.core.designsystem.navigation.LocalBottomBarInset
+import com.lwq.baoku.core.designsystem.navigation.lwqNavSlide
+import com.lwq.baoku.core.designsystem.navigation.sign
 import com.lwq.baoku.core.designsystem.rememberLwqLayoutMode
 import com.lwq.baoku.core.designsystem.settings.LwqSettingsStore
 import com.lwq.baoku.core.designsystem.theme.LocalLwqTokens
@@ -56,11 +57,16 @@ import com.lwq.baoku.core.featureapi.FeatureEntry
 import com.lwq.baoku.core.featureapi.FeaturePlacement
 import com.lwq.baoku.core.featureapi.ToolEntry
 import com.lwq.baoku.core.featureapi.ToolboxRoute
+import com.lwq.baoku.core.reminder.taskReminders
 import com.lwq.baoku.feature.calendar.CalendarFeature
 import com.lwq.baoku.feature.calendar.CalendarTool
+import com.lwq.baoku.feature.corpus.CorpusTool
 import com.lwq.baoku.feature.settings.SettingsFeature
 import com.lwq.baoku.feature.tasks.TasksFeature
 import com.lwq.baoku.feature.toolbox.ToolboxFeature
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Tools assembled into the toolbox.
@@ -76,6 +82,7 @@ import com.lwq.baoku.feature.toolbox.ToolboxFeature
  */
 private val toolEntries: List<ToolEntry> = listOf(
     CalendarTool(),
+    CorpusTool(),
 )
 
 /**
@@ -94,19 +101,64 @@ private val featureRegistry: List<FeatureEntry> = listOf(
 
 /** Vertical room the floating bar needs so content can scroll past it. */
 private val FloatingBarInset = 120.dp
+
+private const val DeepLinkTag = "BaokuApp"
+
+/** Shares the reminder module's logcat tag so startup recovery shows up beside the receivers. */
+private const val ReminderTag = "LwqReminder"
+
 @Composable
-fun BaokuApp() {
+fun BaokuApp(deepLinkDelivery: DeepLinkDelivery? = null) {
     val mode = rememberLwqLayoutMode()
     val navController = rememberNavController()
     val context = LocalContext.current
     LaunchedEffect(Unit) { LwqSettingsStore.restore(context) }
 
+    // force-stop clears this package's alarms and the system sends no BOOT_COMPLETED to a
+    // package it stopped, so nothing re-arms them when the user opens the app again; coming back
+    // from the exact-alarm settings can also land in a process the system rebuilt meanwhile.
+    // Both paths end here, so one pass per root composition - `Unit` keeps recomposition out.
+    val appContext = context.applicationContext
+    LaunchedEffect(Unit) {
+        // The Room read and the alarm writes stay off the main thread, and scheduling goes
+        // through the module's own seam instead of AlarmManager. Cancellation is this
+        // composition going away, not a failed pass, so it is rethrown rather than logged.
+        withContext(Dispatchers.IO) {
+            try {
+                taskReminders(appContext).rescheduleAll()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                Log.e(ReminderTag, "rescheduling reminders on start failed", error)
+            }
+        }
+    }
+
+    // The first delivery in this composition is the launching intent. `NavController` already
+    // consumed it from `activity.intent` when the graph was created, so replaying it here would
+    // open the detail destination twice on a cold start. Everything after it arrives through
+    // `onNewIntent`, where Navigation looks at the intent no more - without this effect the link
+    // is silently dropped and the list stays on screen.
+    //
+    // Safe to run early: effects start after composition applies, and `NavHost` assigns
+    // `navController.graph` during composition, so the graph is always in place when
+    // `handleDeepLink` matches the URI.
+    val initialDeliveryId = remember { deepLinkDelivery?.id }
+    LaunchedEffect(deepLinkDelivery) {
+        val delivery = deepLinkDelivery ?: return@LaunchedEffect
+        if (delivery.id == initialDeliveryId) return@LaunchedEffect
+        // A false here is a real signal (unknown host, malformed argument), not noise, so it is
+        // worth one line while diagnosing; nothing else is logged.
+        if (!navController.handleDeepLink(delivery.intent)) {
+            Log.d(DeepLinkTag, "unrouted deep link: ${delivery.intent.dataString}")
+        }
+    }
+
     val skin = LwqSettingsStore.skin
     val themeMode = LwqSettingsStore.themeMode
     val navBarStyle = LwqSettingsStore.navBarStyle
     val glassEnabled = LwqSettingsStore.glassEnabled
-    // Also the graph's start destination; tab transitions to it need special handling
-    // because popUpTo(start) makes Navigation report them as pops.
+    // Also the graph's start destination, and the route assumed before the first frame.
     val firstTabId = featureRegistry.first().id
     val backStackEntry by navController.currentBackStackEntryAsState()
     val rawRoute = backStackEntry?.destination?.route ?: firstTabId
@@ -118,13 +170,17 @@ fun BaokuApp() {
     val navItems = featureRegistry
         .filter { it.placement == FeaturePlacement.Primary }
         .map { LwqNavItem(it.id, it.title, it.icon) }
+    // Left-to-right order of the primary pages, which is all `lwqNavSlide` needs to compare two
+    // tab routes. Derived from `navItems` so the transition direction and the bar can never
+    // disagree about the order.
+    val tabRoutes = navItems.map { it.id }
 
-    // Direction is recorded at click time. Deriving it inside the transition lambdas from
-    // initialState/targetState is unreliable here: popUpTo(start) + restoreState collapses
-    // the back stack to the start destination, so both routes can resolve to the same id.
-    var forward by remember { mutableStateOf(true) }
+    // No direction flag is recorded here any more. Deriving it inside the transition lambdas
+    // from initialState/targetState is the reliable form: `popUpTo(start)` + `restoreState`
+    // collapses the back stack to the start destination, so a click-time flag and the actual
+    // pop/push that Navigation performs do not always agree - the two pages then slid the same
+    // way. `lwqNavSlide` reads the two routes and the tab order instead.
     val onNavSelect: (LwqNavItem) -> Unit = { item ->
-        forward = routeIndex(item.id) >= routeIndex(currentId)
         navController.navigateTo(item.id)
     }
 
@@ -140,10 +196,15 @@ fun BaokuApp() {
     val floating = navBarStyle == LwqNavBarStyle.Floating
 
     // Animate the content inset together with the bar itself. Flipping it instantly made
-    // the page's last rows jump while the bar was still animating in/out.
+    // the page's last rows jump while the bar was still animating in/out. The spec follows the
+    // **direction** of travel so the inset and the bar share one clock: growing uses
+    // `content`, shrinking uses `pageExit` - the same durations the floating bar's own
+    // enter/exit use below. A mismatched spec left the inset still collapsing after the bar had
+    // already left, and vice versa.
+    val barVisible = showBottomBar && floating
     val bottomInset by animateDpAsState(
-        targetValue = if (showBottomBar && floating) FloatingBarInset else 0.dp,
-        animationSpec = LwqMotion.content(skin),
+        targetValue = if (barVisible) FloatingBarInset else 0.dp,
+        animationSpec = if (barVisible) LwqMotion.content(skin) else LwqMotion.pageExit(skin),
         label = "bottomInset",
     )
 
@@ -198,41 +259,49 @@ fun BaokuApp() {
                             startDestination = firstTabId,
                             modifier = Modifier.weight(1f),
                             enterTransition = {
+                                val direction = lwqNavSlide(
+                                    fromRoute = initialState.destination.route,
+                                    toRoute = targetState.destination.route,
+                                    tabRoutes = tabRoutes,
+                                )
                                 slideInHorizontally(LwqMotion.pageEnter(skin)) { width ->
-                                    if (forward) width / 5 else -width / 5
+                                    direction.sign * width / 5
                                 } + fadeIn(LwqMotion.pageEnter(skin))
                             },
                             exitTransition = {
+                                val direction = lwqNavSlide(
+                                    fromRoute = initialState.destination.route,
+                                    toRoute = targetState.destination.route,
+                                    tabRoutes = tabRoutes,
+                                )
                                 slideOutHorizontally(LwqMotion.pageExit(skin)) { width ->
-                                    if (forward) -width / 10 else width / 10
+                                    -direction.sign * width / 10
                                 } + fadeOut(LwqMotion.pageExit(skin))
                             },
+                            // Enter/exit and their pop variants share one direction rule: the
+                            // direction comes from the two routes, never from which lambda ran.
+                            // Navigation reports a tab jump as a pop when `popUpTo(start)`
+                            // collapses the stack, so "pop means backwards" is simply false
+                            // here; `lwqNavSlide` orders two tab routes by the tab list and
+                            // everything else by depth, so the pair slides the same way in both.
                             popEnterTransition = {
-                                // Landing back on the first tab is a *tab switch*, not a
-                                // "back": popUpTo(start) collapses the stack, so Navigation
-                                // reports this as a pop even though the user simply jumped to
-                                // the leftmost tab. The stock pop mapping then slides the new
-                                // page in from the right, which reads as the animation running
-                                // backwards. For that one case, follow the tab order instead.
-                                val toFirstTab = targetState.destination.route == firstTabId
+                                val direction = lwqNavSlide(
+                                    fromRoute = initialState.destination.route,
+                                    toRoute = targetState.destination.route,
+                                    tabRoutes = tabRoutes,
+                                )
                                 slideInHorizontally(LwqMotion.pageEnter(skin)) { width ->
-                                    val sign = if (toFirstTab) {
-                                        if (forward) 1 else -1
-                                    } else {
-                                        if (forward) -1 else 1
-                                    }
-                                    sign * width / 5
+                                    direction.sign * width / 5
                                 } + fadeIn(LwqMotion.pageEnter(skin))
                             },
                             popExitTransition = {
-                                val toFirstTab = targetState.destination.route == firstTabId
+                                val direction = lwqNavSlide(
+                                    fromRoute = initialState.destination.route,
+                                    toRoute = targetState.destination.route,
+                                    tabRoutes = tabRoutes,
+                                )
                                 slideOutHorizontally(LwqMotion.pageExit(skin)) { width ->
-                                    val sign = if (toFirstTab) {
-                                        if (forward) -1 else 1
-                                    } else {
-                                        if (forward) 1 else -1
-                                    }
-                                    sign * width / 10
+                                    -direction.sign * width / 10
                                 } + fadeOut(LwqMotion.pageExit(skin))
                             },
                         ) {
@@ -318,7 +387,3 @@ private fun NavHostController.navigateTo(id: String) {
         restoreState = true
     }
 }
-
-/** Index of a route in the registry, used only to decide slide direction. */
-private fun routeIndex(route: String?): Int =
-    featureRegistry.indexOfFirst { it.id == route }.coerceAtLeast(0)

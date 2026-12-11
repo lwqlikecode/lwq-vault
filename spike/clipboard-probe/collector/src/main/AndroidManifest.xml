@@ -1,0 +1,35 @@
+<!-- PROTOTYPE — throwaway M7 clipboard probe. Not part of the product build. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- No <uses-permission> at all: clipboard access needs none, and the probe
+         must prove what an ordinary permissionless app can observe. -->
+
+    <application
+        android:name=".ProbeApp"
+        android:allowBackup="false"
+        android:label="M7 Clipboard Probe (P)"
+        android:supportsRtl="false">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="M7 Clipboard Probe (P)"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Exported on purpose: `adb shell am broadcast -n ...` must be able to
+             trigger a read WITHOUT bringing the activity up, so "can a backgrounded
+             process read the clipboard" is tested directly rather than inferred. -->
+        <receiver
+            android:name=".ProbeReadReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.lwq.baoku.clipboardprobe.READ" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

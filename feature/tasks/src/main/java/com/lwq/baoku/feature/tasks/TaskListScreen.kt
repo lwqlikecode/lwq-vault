@@ -62,6 +62,7 @@ fun TasksScreen(
     val tasks by vm.tasks.collectAsStateWithLifecycle()
     val filter by vm.filter.collectAsStateWithLifecycle()
     val query by vm.query.collectAsStateWithLifecycle()
+    val notice by vm.notice.collectAsStateWithLifecycle()
 
     val mode = rememberLwqLayoutMode()
     val twoPane = mode == LwqLayoutMode.Expanded
@@ -72,14 +73,24 @@ fun TasksScreen(
     // the keyboard reappeared over the list.
     val listFocus = remember { FocusRequester() }
     var selectedId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var creating by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<Task?>(null) }
+    // The list is a create-only entry point (editing lives on the detail page), so the sheet's
+    // `initial` is always null here. The 今天 default is snapshotted when the sheet opens, the
+    // same way the task itself would be: reading `filter` live would rewrite the open editor
+    // if the user switched tabs behind it.
+    var editorOpen by remember { mutableStateOf(false) }
+    var editorDefaultsToday by remember { mutableStateOf(false) }
 
+    val openCreateSheet: () -> Unit = {
+        editorDefaultsToday = filter == TaskFilter.Today
+        editorOpen = true
+    }
+
+    // A request, not a teardown: the sheet plays its exit first and reports back through
+    // onExited. Only the IME is dropped here — it belongs to the dialog window, so letting it
+    // go now means the keyboard is already on its way down while the card fades.
     val closeSheet: () -> Unit = {
-        creating = false
-        editing = null
+        editorOpen = false
         focusManager.clearFocus()
-        listFocus.requestFocus()
     }
 
     val onTaskClick: (Task) -> Unit = { task ->
@@ -91,13 +102,16 @@ fun TasksScreen(
             tasks = tasks,
             filter = filter,
             query = query,
+            notice = notice,
             selectedId = if (twoPane) selectedId else null,
             onFilter = vm::setFilter,
             onQuery = vm::setQuery,
-            onToggle = { task -> vm.setDone(task.id, !task.isDone) },
+            // Completing a task is not a flag flip: a recurring row advances instead. The view
+            // model is the one that knows how, so the row hands it the whole task.
+            onToggle = { task -> vm.setDone(task, !task.isDone) },
             onClick = onTaskClick,
             onReorder = vm::reorder,
-            onCreate = { creating = true },
+            onCreate = openCreateSheet,
             focusRequester = listFocus,
             modifier = paneModifier,
         )
@@ -138,43 +152,32 @@ fun TasksScreen(
         }
     }
 
-    if (creating) {
-        TaskEditorSheet(
-            initial = null,
-            defaultDueToday = filter == TaskFilter.Today,
-            onDismiss = closeSheet,
-            onSave = { draft ->
-                vm.create(
-                    title = draft.title,
-                    notes = draft.notes,
-                    dueAt = draft.dueAt,
-                    allDay = draft.allDay,
-                    importance = draft.importance,
-                )
-                closeSheet()
-            },
-        )
-    }
-
-    val editingTask = editing
-    if (editingTask != null) {
-        TaskEditorSheet(
-            initial = editingTask,
-            onDismiss = closeSheet,
-            onSave = { draft ->
-                vm.update(
-                    editingTask.copy(
-                        title = draft.title,
-                        notes = draft.notes,
-                        dueAt = draft.dueAt,
-                        allDay = draft.allDay,
-                        importance = draft.importance,
-                    ),
-                )
-                closeSheet()
-            },
-        )
-    }
+    TaskEditorSheet(
+        visible = editorOpen,
+        initial = null,
+        defaultDueToday = editorDefaultsToday,
+        onDismiss = closeSheet,
+        onSave = { draft ->
+            vm.create(
+                title = draft.title,
+                notes = draft.notes,
+                dueAt = draft.dueAt,
+                allDay = draft.allDay,
+                importance = draft.importance,
+                reminderAt = draft.reminderAt,
+                rrule = draft.rrule,
+            )
+            closeSheet()
+        },
+        // Focus comes back only here, once the dialog window has actually left the composition
+        // (the host fires this a frame after unmounting). Asking for it while the window was
+        // still up is how the request used to be swallowed and the keyboard reappeared over the
+        // list instead of the pane.
+        onExited = {
+            focusManager.clearFocus()
+            listFocus.requestFocus()
+        },
+    )
 }
 
 @Composable
@@ -182,6 +185,8 @@ private fun TaskListPane(
     tasks: List<Task>,
     filter: TaskFilter,
     query: String,
+    /** A completion that wrote nothing, in words. `null` while there is nothing to say. */
+    notice: String?,
     selectedId: Long?,
     onFilter: (TaskFilter) -> Unit,
     onQuery: (String) -> Unit,
@@ -235,6 +240,16 @@ private fun TaskListPane(
             modifier = Modifier.padding(horizontal = 20.dp),
         )
         Spacer(Modifier.height(6.dp))
+        // A completion that changed nothing must still be visible somewhere: the row is back to
+        // its old state, so without this line the tap looks like it was ignored.
+        if (notice != null) {
+            LwqText(
+                text = notice,
+                fontSize = 12.sp,
+                color = tokens.colors.danger,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
+        }
 
         Box(Modifier.weight(1f)) {
             if (tasks.isEmpty()) {

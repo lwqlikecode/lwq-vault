@@ -31,17 +31,45 @@ interface TaskRepository {
      */
     fun observeDueBetween(from: Instant, to: Instant): Flow<List<Task>>
 
+    /**
+     * Same window as [observeDueBetween], completed tasks included.
+     *
+     * Only the calendar asks for this: a month grid and a day view are a record of what happened,
+     * not a to-do list, so a task finished on that day must still appear. Today and the list tabs
+     * stay on [observeDueBetween] — "finished" is a different tab there, not extra rows.
+     */
+    fun observeDueBetweenIncludingDone(from: Instant, to: Instant): Flow<List<Task>>
+
+    /**
+     * Creates an open task. [reminderAt] and [rrule] are stored verbatim; scheduling a
+     * reminder and expanding a recurrence rule are separate, later concerns.
+     */
     suspend fun create(
         title: String,
         notes: String = "",
         dueAt: Instant? = null,
         allDay: Boolean = false,
         importance: Importance = Importance.None,
+        reminderAt: Instant? = null,
+        rrule: String? = null,
     ): Long
 
     suspend fun update(task: Task)
     suspend fun setDone(id: Long, done: Boolean)
     suspend fun delete(id: Long)
+
+    /**
+     * Moves a recurring row to its next period, but only if the row still looks like
+     * [current] — the snapshot the caller read before computing the advance.
+     *
+     * This is not [update] with extra steps: only the period columns (`dueAt`,
+     * `reminderAt`, `rrule`) and `updatedAt` are written, and the write is guarded on the
+     * row being live, still open, and still carrying [current]'s `dueAt` and `updatedAt`.
+     * [updated] therefore donates its period fields and nothing else. Returns `false` and
+     * writes nothing when any guard fails, which is how a completion learns that a
+     * concurrent edit, completion or delete beat it to the row.
+     */
+    suspend fun advanceIfCurrent(current: Task, updated: Task): Boolean
 
     /**
      * Moves [id] so it sits between [beforeId] and [afterId] (either may be null for
@@ -95,12 +123,18 @@ class RoomTaskRepository(
         dao.observeDueBetween(from.toEpochMilli(), to.toEpochMilli())
             .map { rows -> rows.map(TaskEntity::toDomain) }
 
+    override fun observeDueBetweenIncludingDone(from: Instant, to: Instant): Flow<List<Task>> =
+        dao.observeDueBetweenIncludingDone(from.toEpochMilli(), to.toEpochMilli())
+            .map { rows -> rows.map(TaskEntity::toDomain) }
+
     override suspend fun create(
         title: String,
         notes: String,
         dueAt: Instant?,
         allDay: Boolean,
         importance: Importance,
+        reminderAt: Instant?,
+        rrule: String?,
     ): Long {
         val stamp = now().toEpochMilli()
         val next = (dao.maxSortOrder() ?: 0L) + SORT_GAP
@@ -111,6 +145,8 @@ class RoomTaskRepository(
                 dueAt = dueAt?.toEpochMilli(),
                 allDay = allDay,
                 importance = importance.level,
+                reminderAt = reminderAt?.toEpochMilli(),
+                rrule = rrule,
                 sortOrder = next,
                 createdAt = stamp,
                 updatedAt = stamp,
@@ -119,26 +155,39 @@ class RoomTaskRepository(
     }
 
     override suspend fun update(task: Task) {
-        dao.update(
-            TaskEntity(
-                id = task.id,
-                title = task.title.trim(),
-                notes = task.notes,
-                dueAt = task.dueAt?.toEpochMilli(),
-                allDay = task.allDay,
-                importance = task.importance.level,
-                reminderAt = task.reminderAt?.toEpochMilli(),
-                rrule = task.rrule,
-                doneAt = task.doneAt?.toEpochMilli(),
-                sortOrder = task.sortOrder,
-                createdAt = task.createdAt.toEpochMilli(),
-                updatedAt = now().toEpochMilli(),
-            ),
+        // Column-targeted on purpose: `Task` has no deletedAt/updatedBy, so a whole-row
+        // write would resurrect a tombstone and claim a peer's row as written by "local".
+        dao.updateContent(
+            id = task.id,
+            title = task.title.trim(),
+            notes = task.notes,
+            dueAt = task.dueAt?.toEpochMilli(),
+            allDay = task.allDay,
+            importance = task.importance.level,
+            reminderAt = task.reminderAt?.toEpochMilli(),
+            rrule = task.rrule,
+            doneAt = task.doneAt?.toEpochMilli(),
+            sortOrder = task.sortOrder,
+            createdAt = task.createdAt.toEpochMilli(),
+            updatedAt = now().toEpochMilli(),
         )
     }
 
     override suspend fun setDone(id: Long, done: Boolean) {
         dao.setDone(id, if (done) now().toEpochMilli() else null, now().toEpochMilli())
+    }
+
+    override suspend fun advanceIfCurrent(current: Task, updated: Task): Boolean {
+        val rows = dao.advancePeriod(
+            id = current.id,
+            expectedDueAt = current.dueAt?.toEpochMilli(),
+            expectedUpdatedAt = current.updatedAt.toEpochMilli(),
+            dueAt = updated.dueAt?.toEpochMilli(),
+            reminderAt = updated.reminderAt?.toEpochMilli(),
+            rrule = updated.rrule,
+            now = now().toEpochMilli(),
+        )
+        return rows == 1
     }
 
     override suspend fun delete(id: Long) {

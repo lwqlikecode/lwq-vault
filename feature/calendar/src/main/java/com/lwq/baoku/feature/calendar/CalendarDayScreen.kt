@@ -1,5 +1,6 @@
 package com.lwq.baoku.feature.calendar
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,14 +10,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,24 +52,41 @@ private val WeekdayNames = listOf("周一", "周二", "周三", "周四", "周�
  * page in the app whose route is declared by a **tool** (`CalendarTool.immersiveRoutes`), which is
  * what finally exercises the aggregation path that until now only type-checked.
  *
- * Reads its day out of the month's task list instead of running a second query: every date
- * reachable from the grid is inside the month being shown, and one list means the dots on the grid
- * and the rows here can never disagree.
+ * Filters its single date out of the query result for the month it was given, instead of reading
+ * the month grid's list. Each destination queries its own month source, so the rows here and the
+ * dots on the grid are not guaranteed to agree.
+ *
+ * The month it queries is **its own route date's**, handed to the ViewModel as an explicit
+ * `initialMonth`. Reading the shared [CalendarMonthStore] here would make a restored route (after
+ * a process restart, where the store is back on "now") show an empty screen for a day that has
+ * tasks. Passing it through the factory also aligns the shared month, so the month grid the user
+ * returns to is the one they were reading.
+ *
+ * [onOpenTask] is a plain `(Long) -> Unit` rather than a `NavController`: this module must not
+ * depend on `:feature:tasks` to reach its detail screen, so the host supplies the navigation and
+ * the route string comes from the `core:feature-api` contract.
  */
 @Composable
 fun CalendarDayScreen(
     date: LocalDate,
     onBack: () -> Unit,
+    onOpenTask: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val vm: CalendarViewModel = viewModel(factory = CalendarViewModel.factory(context.applicationContext))
+    val dateMonth = remember(date) { dayViewMonth(date) }
+    val vm: CalendarViewModel = viewModel(
+        factory = CalendarViewModel.factory(
+            context = context.applicationContext,
+            initialMonth = dateMonth,
+        ),
+    )
     val tasks by vm.tasks.collectAsStateWithLifecycle()
 
     val tokens = LocalLwqTokens.current
     val inset = LocalBottomBarInset.current
     val today = remember { LocalDate.now() }
-    val dayTasks = remember(tasks, date) { tasks.filter { it.dueDate() == date } }
+    val dayTasks = remember(tasks, date) { tasks.dueOn(date) }
 
     Column(
         modifier = modifier
@@ -110,7 +132,7 @@ fun CalendarDayScreen(
             )
         } else {
             dayTasks.forEach { task ->
-                DayTaskCard(task = task)
+                DayTaskCard(task = task, onClick = { onOpenTask(task.id) })
                 Spacer(Modifier.height(8.dp))
             }
         }
@@ -119,21 +141,36 @@ fun CalendarDayScreen(
 }
 
 @Composable
-private fun DayTaskCard(task: Task) {
+private fun DayTaskCard(task: Task, onClick: () -> Unit) {
     val tokens = LocalLwqTokens.current
-    LwqCard {
+    // A finished row stays in the day's record instead of vanishing from it, so it is marked as
+    // finished rather than removed: struck through and in the secondary colour.
+    val done = task.isDone
+    // Click target: the shape is clipped and made clickable *outside* `LwqCard`, because the card
+    // itself does no clipping and takes no `onClick`. Its internal padding sits further in than
+    // this modifier, so the whole card is tappable, not just the text inside it.
+    LwqCard(
+        modifier = Modifier
+            .clip(RoundedCornerShape(tokens.shapes.medium))
+            .clickable(onClick = onClick),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 LwqText(
                     text = task.title,
+                    // LwqText has no decoration parameter; a one-field style carries it without
+                    // widening the shared component for a single caller.
+                    style = if (done) TextStyle(textDecoration = TextDecoration.LineThrough) else null,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                    color = if (done) tokens.colors.textSecondary else tokens.colors.textPrimary,
                 )
                 Spacer(Modifier.height(3.dp))
                 LwqText(
                     text = buildString {
+                        if (done) append("已完成 · ")
                         // A task with no due times is all-day; the flag is what decides, not the
                         // clock, so an all-day task never shows a made-up 00:00.
                         append(if (task.allDay) "全天" else task.dueAt?.let {

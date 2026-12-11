@@ -294,12 +294,23 @@ internal fun MiuixFloatingNavBar(
                             }
                         },
                         onDragCancel = {
+                            // A cancelled drag is *not* a selection: the system took the pointer
+                            // away (a parent scroll, a call, the window losing the gesture), so
+                            // the page behind never changed. Hand the drag's end position to the
+                            // Animatable first - same handover as onDragEnd, otherwise the bead
+                            // jumps back to where the finger touched down - then carry it to the
+                            // tab that is actually current. Settling on `released.roundToInt()`
+                            // used to park the bead on the neighbouring tab while the page stayed
+                            // put, which looks like a selection that silently failed.
                             scope.launch {
-                                val target = (ball.value + dragPx / slot).coerceIn(0f, lastIndex)
-                                ball.snapTo(target)
+                                val released = (ball.value + dragPx / slot).coerceIn(0f, lastIndex)
+                                ball.snapTo(released)
                                 dragging = false
                                 dragPx = 0f
-                                ball.animateTo(target.roundToInt().toFloat(), LwqMotion.content<Float>(LwqSkin.Miuix))
+                                val current = latestItems
+                                    .indexOfFirst { it.id == latestCurrentId }
+                                    .coerceAtLeast(0)
+                                ball.animateTo(current.toFloat(), LwqMotion.content<Float>(LwqSkin.Miuix))
                             }
                         },
                     )

@@ -29,6 +29,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lwq.baoku.core.designsystem.theme.LocalLwqTokens
@@ -58,6 +60,11 @@ fun LwqTextField(
     imeAction: ImeAction = ImeAction.Default,
     onImeAction: (() -> Unit)? = null,
     autoFocus: Boolean = false,
+    // Both default to the foundation defaults, so every existing call site keeps its current
+    // behaviour. They exist for the WebDAV form: a URL wants the URI keyboard and a password
+    // needs its characters masked while the value itself stays plain text.
+    keyboardType: KeyboardType = KeyboardType.Text,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
     val tokens = LocalLwqTokens.current
     val interaction = remember { MutableInteractionSource() }
@@ -107,9 +114,10 @@ fun LwqTextField(
                 ),
                 singleLine = singleLine,
                 minLines = minLines,
+                visualTransformation = visualTransformation,
                 cursorBrush = SolidColor(tokens.colors.primary),
                 interactionSource = interaction,
-                keyboardOptions = KeyboardOptions(imeAction = imeAction),
+                keyboardOptions = KeyboardOptions(imeAction = imeAction, keyboardType = keyboardType),
                 keyboardActions = KeyboardActions(
                     onDone = { onImeAction?.invoke() },
                     onGo = { onImeAction?.invoke() },

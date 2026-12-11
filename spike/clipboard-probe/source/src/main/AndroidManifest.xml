@@ -1,0 +1,29 @@
+<!-- PROTOTYPE - throwaway M7 clipboard probe. Not part of the product build. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- No permissions: this app exists only to write a synthetic fixture into the system
+         clipboard on command, from a DIFFERENT UID than the collector. It never calls
+         getPrimaryClip(). -->
+
+    <application
+        android:allowBackup="false"
+        android:label="M7 Clipboard Source (P)"
+        android:supportsRtl="false">
+
+        <receiver
+            android:name=".SourceReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.lwq.baoku.clipboardsource.SET_FIXTURE" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Foreground write path: round 2 showed a cached process can "SET_OK" without the
+             primary clipboard changing, so the injector needs one visibly foreground write. -->
+        <activity
+            android:name=".SourceActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="M7 Source" />
+    </application>
+</manifest>

@@ -5,15 +5,13 @@ import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import androidx.navigation.navDeepLink
 import com.lwq.baoku.core.featureapi.FeatureEntry
+import com.lwq.baoku.core.featureapi.TaskDetailDeepLinkPattern
+import com.lwq.baoku.core.featureapi.TaskDetailRoutePattern
+import com.lwq.baoku.core.featureapi.taskDetailRoute
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Tasks
-
-/** Route pattern of the detail destination; also what Navigation reports as `route`. */
-const val TaskDetailRoutePattern = "tasks/detail/{taskId}"
-
-/** Concrete route to open one task. */
-fun taskDetailRoute(id: Long): String = "tasks/detail/$id"
 
 class TasksFeature : FeatureEntry {
     override val id = "tasks"
@@ -35,6 +33,7 @@ class TasksFeature : FeatureEntry {
         builder.composable(
             route = TaskDetailRoutePattern,
             arguments = listOf(navArgument("taskId") { type = NavType.LongType }),
+            deepLinks = listOf(navDeepLink { uriPattern = TaskDetailDeepLinkPattern }),
         ) { entry ->
             val taskId = entry.arguments?.getLong("taskId") ?: 0L
             TaskDetailScreen(

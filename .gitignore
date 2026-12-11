@@ -36,6 +36,7 @@ Thumbs.db
 # occasional thread dump used to diagnose a stuck build. Useful locally, never
 # part of the source.
 .shots/
+spike/clipboard-probe/evidence/
 .jstack.txt
 
 # Commit messages are written to a file so the shell does not mangle Chinese

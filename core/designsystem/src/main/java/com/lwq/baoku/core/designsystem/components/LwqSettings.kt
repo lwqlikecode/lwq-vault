@@ -1,7 +1,5 @@
 package com.lwq.baoku.core.designsystem.components
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -28,8 +26,6 @@ import androidx.compose.material3.RadioButton as MaterialRadioButton
 import androidx.compose.material3.Switch as MaterialSwitch
 import androidx.compose.material3.Text as MaterialText
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,20 +40,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
 import com.lwq.baoku.core.designsystem.LwqSkin
 import com.lwq.baoku.core.designsystem.theme.LocalLwqSkin
 import com.lwq.baoku.core.designsystem.theme.LocalLwqTokens
-import com.lwq.baoku.core.designsystem.theme.LwqMotion
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
 import top.yukonga.miuix.kmp.basic.CardDefaults as MiuixCardDefaults
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
@@ -268,7 +259,6 @@ fun LwqSelectRow(
     onSelect: (Int) -> Unit,
 ) {
     val tokens = LocalLwqTokens.current
-    val skin = LocalLwqSkin.current
     val density = LocalDensity.current
     var expanded by remember { mutableStateOf(false) }
     var anchorRight by remember { mutableStateOf(0f) }
@@ -296,93 +286,87 @@ fun LwqSelectRow(
         )
     }
 
-    if (expanded && anchorBottom > 0f) {
-        // A dialog rather than a Popup: the dimmed page behind is what makes the sheet read
-        // as floating. A popup can only draw its own card, so pressed against a card of the
-        // same colour it disappeared.
-        Dialog(
-            onDismissRequest = { expanded = false },
-            properties = DialogProperties(
-                usePlatformDefaultWidth = false,
-                decorFitsSystemWindows = false,
-            ),
-        ) {
-            // The dialog owns its own window, so the activity's bar appearance no longer
-            // applies and status icons would flip to white on a light page.
-            val view = LocalView.current
-            SideEffect {
-                val dialogWindow = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
-                // Same reason as LwqDialogSheet: the platform's own dim would fade out on
-                // its own schedule, separate from the scrim drawn here.
-                dialogWindow.setDimAmount(0f)
-                WindowCompat.getInsetsController(dialogWindow, view).apply {
-                    isAppearanceLightStatusBars = tokens.colors.isLight
-                    isAppearanceLightNavigationBars = tokens.colors.isLight
-                }
-            }
+    // The anchor decides whether a card can be placed at all: without a measurement the offset
+    // would land at (0,0) and then jump into place, which reads as a flash in the corner.
+    val sheetVisible = expanded && anchorBottom > 0f
 
-            Box(Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.34f))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = { expanded = false },
-                        ),
-                )
+    // A dialog rather than a Popup: the dimmed page behind is what makes the sheet read as
+    // floating. A popup can only draw its own card, so pressed against a card of the same
+    // colour it disappeared. Same host as LwqDialogSheet, so the exit is the same animation
+    // and the same rule: the window dim and the system-bar appearance are set once, in there.
+    LwqAnimatedDialogHost(
+        visible = sheetVisible,
+        onDismiss = { expanded = false },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            // Deliberately the opposite of LwqDialogSheet: this card carries no text field, so
+            // it must not inherit the sheet's input-method behaviour. Its position is computed
+            // from window coordinates and would be shifted again by a resizing window.
+            decorFitsSystemWindows = false,
+        ),
+    ) { overlay ->
+        Box(Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    // The scrim rides the same reveal as the card. Left at a fixed 0.34 it used
+                    // to slam the whole page dark in the first frame and stay lit after the card
+                    // was gone — two different clocks on one animation.
+                    .background(Color.Black.copy(alpha = 0.34f * overlay.reveal))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { expanded = false },
+                    ),
+            )
 
-                val reveal = remember { Animatable(0f) }
-                LaunchedEffect(Unit) {
-                    reveal.animateTo(1f, LwqMotion.overlay(skin))
-                }
+            val cardWidth = 240.dp
+            val gap = 10.dp
+            val cardWidthPx = with(density) { cardWidth.toPx() }
+            val gapPx = with(density) { gap.toPx() }
 
-                val cardWidth = 240.dp
-                val gap = 10.dp
-                val cardWidthPx = with(density) { cardWidth.toPx() }
-                val gapPx = with(density) { gap.toPx() }
-
-                Column(
-                    modifier = Modifier
-                        .offset {
-                            IntOffset(
-                                x = (anchorRight - cardWidthPx - gapPx).toInt(),
-                                y = (anchorBottom + gapPx).toInt(),
-                            )
-                        }
-                        .width(cardWidth)
-                        .graphicsLayer {
-                            alpha = reveal.value
-                            val scale = 0.92f + 0.08f * reveal.value
-                            scaleX = scale
-                            scaleY = scale
-                            transformOrigin = TransformOrigin(0.85f, 0f)
-                        }
-                        .shadow(28.dp, RoundedCornerShape(20.dp), clip = false)
-                        .background(tokens.colors.elevated, RoundedCornerShape(20.dp))
-                        .padding(vertical = 6.dp),
-                ) {
-                    options.forEachIndexed { index, label ->
-                        val selected = index == selectedIndex
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    onSelect(index)
-                                    expanded = false
-                                }
-                                .padding(horizontal = 18.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            LwqText(
-                                text = label,
-                                color = if (selected) tokens.colors.primary else tokens.colors.textPrimary,
-                            )
-                            Spacer(Modifier.weight(1f))
-                            if (selected) {
-                                LeadingIcon(MiuixIcons.Basic.Check, size = 18.dp, tint = tokens.colors.primary)
+            Column(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            x = (anchorRight - cardWidthPx - gapPx).toInt(),
+                            y = (anchorBottom + gapPx).toInt(),
+                        )
+                    }
+                    .width(cardWidth)
+                    // An option tapped during the exit would apply a value while the row is
+                    // already closing; the guard drops those taps until it is open again.
+                    .lwqOverlayGuard(overlay.interactive)
+                    .graphicsLayer {
+                        alpha = overlay.reveal
+                        val scale = 0.92f + 0.08f * overlay.reveal
+                        scaleX = scale
+                        scaleY = scale
+                        transformOrigin = TransformOrigin(0.85f, 0f)
+                    }
+                    .shadow(28.dp, RoundedCornerShape(20.dp), clip = false)
+                    .background(tokens.colors.elevated, RoundedCornerShape(20.dp))
+                    .padding(vertical = 6.dp),
+            ) {
+                options.forEachIndexed { index, label ->
+                    val selected = index == selectedIndex
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onSelect(index)
+                                expanded = false
                             }
+                            .padding(horizontal = 18.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        LwqText(
+                            text = label,
+                            color = if (selected) tokens.colors.primary else tokens.colors.textPrimary,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        if (selected) {
+                            LeadingIcon(MiuixIcons.Basic.Check, size = 18.dp, tint = tokens.colors.primary)
                         }
                     }
                 }
