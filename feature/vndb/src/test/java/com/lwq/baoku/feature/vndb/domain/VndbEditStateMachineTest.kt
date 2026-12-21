@@ -129,6 +129,10 @@ class VndbEditStateMachineTest {
         val saving = reduceEdit(editing(), EditEvent.Save)
         val rereading = reduceEdit(saving, EditEvent.PatchAccepted)
         val refreshFailed = reduceEdit(rereading, EditEvent.RereadFailed)
+        assertEquals(
+            EditState.Succeeded(baseline),
+            reduceEdit(refreshFailed, EditEvent.RereadSucceeded(baseline)),
+        )
         val retry = reduceEdit(refreshFailed, EditEvent.RetryRead)
         assertEquals(EditState.Rereading(draft), retry)
         assertEquals(EditState.Succeeded(baseline), reduceEdit(retry, EditEvent.RereadSucceeded(baseline)))

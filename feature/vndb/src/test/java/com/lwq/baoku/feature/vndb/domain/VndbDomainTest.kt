@@ -7,12 +7,19 @@ import com.lwq.baoku.feature.vndb.api.ListBaseline
 import com.lwq.baoku.feature.vndb.api.ListLabel
 import com.lwq.baoku.feature.vndb.api.UlistPatch
 import com.lwq.baoku.feature.vndb.api.UserLabel
+import com.lwq.baoku.feature.vndb.api.VndbJson
 import com.lwq.baoku.feature.vndb.api.VnTag
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class VndbDomainTest {
     private val table = LabelTable(
         listOf(
@@ -107,6 +114,66 @@ class VndbDomainTest {
         assertFalse(patch.labelsSet.contains(55))
         assertFalse(patch.labelsUnset.contains(7))
         assertFalse(patch.labelsUnset.contains(55))
+
+        val multiStateBaseline = ListBaseline(
+            id = "v17",
+            vote = 85,
+            labels = listOf(
+                ListLabel(2, "Finished"),
+                ListLabel(7, "Voted"),
+                ListLabel(55, "Unknown"),
+                ListLabel(1, "Playing"),
+            ),
+            lastmod = 1,
+            voted = 2,
+        )
+        val multiStatePlan = buildPatch(
+            multiStateBaseline,
+            FavoriteDraft(statusId = 2, otherIds = setOf(99, 5), voteText = "8.5"),
+            table,
+        )
+        assertEquals(
+            PatchPlan.Ready(
+                UlistPatch(
+                    labelsSet = listOf(5, 99),
+                    labelsUnset = listOf(1),
+                    vote = 85,
+                    includeVote = false,
+                ),
+            ),
+            multiStatePlan,
+        )
+
+        val multiUnsetBaseline = ListBaseline(
+            id = "v17",
+            vote = 85,
+            labels = listOf(
+                ListLabel(99, "自定义"),
+                ListLabel(5, "Wishlist"),
+                ListLabel(2, "Finished"),
+                ListLabel(1, "Playing"),
+                ListLabel(7, "Voted"),
+                ListLabel(55, "Unknown"),
+            ),
+            lastmod = 1,
+            voted = 2,
+        )
+        val multiUnsetPlan = buildPatch(
+            multiUnsetBaseline,
+            FavoriteDraft(statusId = 2, otherIds = emptySet(), voteText = "8.5"),
+            table,
+        )
+        assertEquals(
+            PatchPlan.Ready(
+                UlistPatch(
+                    labelsSet = emptyList(),
+                    labelsUnset = listOf(1, 5, 99),
+                    vote = 85,
+                    includeVote = false,
+                ),
+            ),
+            multiUnsetPlan,
+        )
     }
 
     @Test
@@ -139,6 +206,33 @@ class VndbDomainTest {
             PatchPlan.NoChange,
             buildPatch(baseline, FavoriteDraft(2, emptySet(), "8.5"), table),
         )
+        val voteOnlyBaseline = ListBaseline(
+            id = "v17",
+            vote = 85,
+            labels = listOf(ListLabel(2, "Finished"), ListLabel(5, "Wishlist"), ListLabel(99, "自定义")),
+            lastmod = 1,
+            voted = 2,
+        )
+        val voteOnlyPlan = buildPatch(
+            voteOnlyBaseline,
+            FavoriteDraft(statusId = 2, otherIds = setOf(5, 99), voteText = "9.0"),
+            table,
+        )
+        assertEquals(
+            PatchPlan.Ready(
+                UlistPatch(
+                    labelsSet = emptyList(),
+                    labelsUnset = emptyList(),
+                    vote = 90,
+                    includeVote = true,
+                ),
+            ),
+            voteOnlyPlan,
+        )
+        val voteOnlyBody = JSONObject(VndbJson.patchRequest((voteOnlyPlan as PatchPlan.Ready).patch))
+        assertEquals(setOf("vote"), voteOnlyBody.keys().asSequence().toSet())
+        assertEquals(90, voteOnlyBody.getInt("vote"))
+
         assertEquals(PatchPlan.Invalid, buildPatch(null, FavoriteDraft(3, emptySet(), ""), table))
         assertEquals(PatchPlan.Invalid, buildPatch(null, FavoriteDraft(null, setOf(7), ""), table))
         assertEquals(PatchPlan.Invalid, buildPatch(null, FavoriteDraft(null, setOf(1), ""), table))
