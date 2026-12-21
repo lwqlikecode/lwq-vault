@@ -1,0 +1,77 @@
+package com.lwq.baoku.feature.vndb.api
+
+data class AuthInfo(
+    val id: String,
+    val username: String,
+    val permissions: List<String>,
+)
+
+data class CoverInfo(
+    val url: String?,
+    val sexual: Double?,
+    val violence: Double?,
+)
+
+data class VnSummary(
+    val id: String,
+    val title: String,
+    val alttitle: String?,
+    val released: String?,
+    val rating: Double?,
+    val votecount: Int?,
+    val image: CoverInfo?,
+)
+
+data class VnTag(
+    val id: String,
+    val name: String,
+    val rating: Double?,
+    val spoiler: Int?,
+)
+
+data class VnDetail(
+    val id: String,
+    val title: String,
+    val alttitle: String?,
+    val released: String?,
+    val rating: Double?,
+    val votecount: Int?,
+    val lengthMinutes: Int?,
+    val description: String?,
+    val image: CoverInfo?,
+    val developers: List<String>,
+    val tags: List<VnTag>,
+)
+
+data class ListLabel(val id: Int, val label: String)
+
+data class UlistEntry(
+    val id: String,
+    val vote: Int?,
+    val labels: List<ListLabel>,
+    val added: Long?,
+    val lastmod: Long?,
+    val voted: Long?,
+    val vn: VnSummary,
+)
+
+data class UlistPage(val entries: List<UlistEntry>, val more: Boolean)
+
+data class ListBaseline(
+    val id: String,
+    val vote: Int?,
+    val labels: List<ListLabel>,
+    val lastmod: Long?,
+    val voted: Long?,
+)
+
+data class UserLabel(val id: Int, val label: String, val isPrivate: Boolean)
+
+data class LabelTable(val labels: List<UserLabel>)
+
+data class UlistPatch(
+    val labelsSet: List<Int> = emptyList(),
+    val labelsUnset: List<Int> = emptyList(),
+    val vote: Int? = null,
+    val includeVote: Boolean = false,
+)
