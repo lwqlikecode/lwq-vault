@@ -174,6 +174,30 @@ class VndbDomainTest {
             ),
             multiUnsetPlan,
         )
+
+        val upsertLabels = FavoriteDraft(statusId = 2, otherIds = setOf(99, 5), voteText = "")
+        assertEquals(
+            PatchPlan.Ready(
+                UlistPatch(
+                    labelsSet = listOf(2, 5, 99),
+                    labelsUnset = emptyList(),
+                    vote = null,
+                    includeVote = false,
+                ),
+            ),
+            buildPatch(null, upsertLabels, table),
+        )
+        assertEquals(
+            PatchPlan.Ready(
+                UlistPatch(
+                    labelsSet = listOf(2, 5, 99),
+                    labelsUnset = emptyList(),
+                    vote = 85,
+                    includeVote = true,
+                ),
+            ),
+            buildPatch(null, upsertLabels.copy(voteText = "8.5"), table),
+        )
     }
 
     @Test
@@ -201,6 +225,10 @@ class VndbDomainTest {
 
     @Test
     fun noChangeAndInvalidInputsNeverConstructPatch() {
+        assertEquals(
+            PatchPlan.NoChange,
+            buildPatch(null, FavoriteDraft(null, emptySet(), ""), table),
+        )
         val baseline = ListBaseline("v17", 85, listOf(ListLabel(2, "Finished")), null, null)
         assertEquals(
             PatchPlan.NoChange,
@@ -232,6 +260,23 @@ class VndbDomainTest {
         val voteOnlyBody = JSONObject(VndbJson.patchRequest((voteOnlyPlan as PatchPlan.Ready).patch))
         assertEquals(setOf("vote"), voteOnlyBody.keys().asSequence().toSet())
         assertEquals(90, voteOnlyBody.getInt("vote"))
+
+        val upsertVoteDraft = FavoriteDraft(null, emptySet(), "8.5")
+        val upsertVotePlan = buildPatch(null, upsertVoteDraft, table)
+        assertEquals(
+            PatchPlan.Ready(
+                UlistPatch(
+                    labelsSet = emptyList(),
+                    labelsUnset = emptyList(),
+                    vote = 85,
+                    includeVote = true,
+                ),
+            ),
+            upsertVotePlan,
+        )
+        val upsertVoteBody = JSONObject(VndbJson.patchRequest((upsertVotePlan as PatchPlan.Ready).patch))
+        assertEquals(setOf("vote"), upsertVoteBody.keys().asSequence().toSet())
+        assertEquals(85, upsertVoteBody.getInt("vote"))
 
         assertEquals(PatchPlan.Invalid, buildPatch(null, FavoriteDraft(3, emptySet(), ""), table))
         assertEquals(PatchPlan.Invalid, buildPatch(null, FavoriteDraft(null, setOf(7), ""), table))
