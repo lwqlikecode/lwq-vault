@@ -20,7 +20,7 @@ git status --short
 git log -1 --oneline
 ```
 
-预期：分支为 `feature/vndb-account`；`git status --short` 无输出；HEAD 为 `baf5ef9 文档：设计 VNDB 账号与个人列表`。任何一项不符就停止并向主会话报告，不修改、不暂存、不清理工作树。
+预期：分支为 `feature/vndb-account`；`git status --short` 无输出；HEAD 为实施计划最新提交，且工作树干净。任何一项不符就停止并向主会话报告，不修改、不暂存、不清理工作树。
 
 固定约束：
 
