@@ -296,6 +296,8 @@ class VndbDomainTest {
         assertTrue(CoverInfo("https://x/1.jpg", Double.NaN, 0.0).requiresMask())
         assertTrue(CoverInfo("https://x/1.jpg", 0.0, Double.NaN).requiresMask())
         assertTrue(CoverInfo("https://x/1.jpg", Double.POSITIVE_INFINITY, 0.0).requiresMask())
+        assertTrue(CoverInfo("https://x/1.jpg", -0.1, 0.0).requiresMask())
+        assertTrue(CoverInfo("https://x/1.jpg", 0.0, -0.1).requiresMask())
         assertFalse(CoverInfo(null, 2.0, 2.0).requiresMask())
         assertFalse(CoverInfo("  ", 2.0, 2.0).requiresMask())
     }

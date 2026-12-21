@@ -25,7 +25,7 @@ fun CoverInfo?.requiresMask(): Boolean {
     val cover = this ?: return false
     if (cover.url.isNullOrBlank()) return false
     fun safe(value: Double?): Boolean =
-        value != null && value.isFinite() && value <= SensitiveCoverThreshold
+        value != null && value.isFinite() && value in 0.0..SensitiveCoverThreshold
     return !(safe(cover.sexual) && safe(cover.violence))
 }
 
