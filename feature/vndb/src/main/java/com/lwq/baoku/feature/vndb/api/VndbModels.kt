@@ -73,5 +73,6 @@ data class UlistPatch(
     val labelsSet: List<Int> = emptyList(),
     val labelsUnset: List<Int> = emptyList(),
     val vote: Int? = null,
+    /** false 时 vote 不进入请求；仅 true 时序列化 vote 或 null。 */
     val includeVote: Boolean = false,
 )

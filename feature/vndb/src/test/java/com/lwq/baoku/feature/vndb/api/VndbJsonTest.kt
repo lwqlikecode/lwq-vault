@@ -78,6 +78,22 @@ class VndbJsonTest {
         assertEquals("v17", results.single().id)
         assertNull(results.single().alttitle)
         assertEquals(1.0, results.single().image!!.sexual!!, 0.0)
+        assertEquals(1.0, results.single().image!!.violence!!, 0.0)
+        val wrongSexual = VndbJson.parseSearchResults(
+            """{"results":[{"id":"v18","title":"x","image":{"url":null,"sexual":"unknown","violence":1.0}}]}""",
+        ).single().image!!
+        assertTrue(wrongSexual.sexual!!.isNaN())
+        assertEquals(1.0, wrongSexual.violence!!, 0.0)
+        val wrongViolence = VndbJson.parseSearchResults(
+            """{"results":[{"id":"v19","title":"x","image":{"url":null,"sexual":1.0,"violence":"unknown"}}]}""",
+        ).single().image!!
+        assertEquals(1.0, wrongViolence.sexual!!, 0.0)
+        assertTrue(wrongViolence.violence!!.isNaN())
+        val nullScores = VndbJson.parseSearchResults(
+            """{"results":[{"id":"v20","title":"x","image":{"url":null,"sexual":null,"violence":null}}]}""",
+        ).single().image!!
+        assertNull(nullScores.sexual)
+        assertNull(nullScores.violence)
         assertThrows(VndbError.ParseFailure::class.java) {
             VndbJson.parseSearchResults("""{"results":[{"id":"v17","title":"x","rating":"8.5"}]}""")
         }
@@ -188,6 +204,9 @@ class VndbJsonTest {
         val clear = JSONObject(VndbJson.patchRequest(UlistPatch(vote = null, includeVote = true)))
         assertEquals(setOf("vote"), clear.keySet())
         assertTrue(clear.isNull("vote"))
+        val draft = JSONObject(VndbJson.patchRequest(UlistPatch(vote = 85)))
+        assertFalse(draft.has("vote"))
+        assertTrue(draft.keySet().isEmpty())
         val noKeys = JSONObject(VndbJson.patchRequest(UlistPatch()))
         assertTrue(noKeys.keySet().isEmpty())
     }
