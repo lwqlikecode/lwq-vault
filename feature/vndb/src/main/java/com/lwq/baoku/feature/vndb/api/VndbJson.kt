@@ -104,8 +104,8 @@ object VndbJson {
         }
     }
 
-    private fun JSONObject.summary(): VnSummary = VnSummary(
-        id = requiredString("id").also { if (!VnId.matches(it)) fail() },
+    private fun JSONObject.summary(idOverride: String? = null): VnSummary = VnSummary(
+        id = idOverride ?: requiredString("id").also { if (!VnId.matches(it)) fail() },
         title = requiredString("title"),
         alttitle = optionalString("alttitle"),
         released = optionalString("released"),
@@ -181,14 +181,15 @@ object VndbJson {
         val root = parseObject(text)
         val more = if (!root.has("more") || root.isNull("more")) fail() else root.get("more") as? Boolean ?: fail()
         val entries = root.requiredArray("results").objects().map { row ->
+            val id = row.requiredString("id").also { if (!VnId.matches(it)) fail() }
             UlistEntry(
-                id = row.requiredString("id").also { if (!VnId.matches(it)) fail() },
+                id = id,
                 vote = row.voteOrNull(),
                 labels = row.labels(),
                 added = row.optionalLong("added"),
                 lastmod = row.optionalLong("lastmod"),
                 voted = row.optionalLong("voted"),
-                vn = (row.get("vn") as? JSONObject ?: fail()).summary(),
+                vn = (row.get("vn") as? JSONObject ?: fail()).summary(idOverride = id),
             )
         }
         if (more && entries.isEmpty()) fail()

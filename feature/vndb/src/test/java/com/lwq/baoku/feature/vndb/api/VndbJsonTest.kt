@@ -37,6 +37,12 @@ class VndbJsonTest {
         assertThrows(VndbError.ParseFailure::class.java) {
             VndbJson.parseAuthInfo("""{"id":"u1","username":"u"}""")
         }
+        assertThrows(VndbError.ParseFailure::class.java) {
+            VndbJson.parseAuthInfo("""{"id":"u1","username":"","permissions":[]}""")
+        }
+        assertThrows(VndbError.ParseFailure::class.java) {
+            VndbJson.parseAuthInfo("""{"id":"u1","username":"   ","permissions":[]}""")
+        }
     }
 
     @Test
@@ -72,16 +78,22 @@ class VndbJsonTest {
         assertEquals("v17", results.single().id)
         assertNull(results.single().alttitle)
         assertEquals(1.0, results.single().image!!.sexual!!, 0.0)
+        assertThrows(VndbError.ParseFailure::class.java) {
+            VndbJson.parseSearchResults("""{"results":[{"id":"v17","title":"x","rating":"8.5"}]}""")
+        }
+        assertThrows(VndbError.ParseFailure::class.java) {
+            VndbJson.parseSearchResults("""{"results":[{"id":"v17","title":"x","votecount":"100"}]}""")
+        }
     }
 
     @Test
     fun detailParsesOptionalTagsAndFailClosedSpoiler() {
         val detail = VndbJson.parseDetailResponse(
-            """{"results":[{"id":"v17","title":"沙耶之歌","alttitle":"沙耶の唄","released":"2003","rating":8.5,"votecount":100,"length_minutes":null,"description":"纯文本","image":null,"developers":[{"name":"Nitro+"}],"tags":[{"id":"g1","name":"纯爱","rating":2.0,"spoiler":0},{"id":"g2","name":"猎奇","rating":1.0,"spoiler":2},{"id":"g3","name":"坏值","rating":1.0,"spoiler":"x"}]}]}""",
+            """{"results":[{"id":"v17","title":"沙耶之歌","alttitle":"沙耶の唄","released":"2003","rating":8.5,"votecount":100,"length_minutes":null,"description":"纯文本","image":null,"developers":[{"name":"Nitro+"}],"tags":[{"id":"g1","name":"纯爱","rating":2.0,"spoiler":0},{"id":"g2","name":"猎奇","rating":1.0,"spoiler":2},{"id":"g3","name":"坏值","rating":1.0,"spoiler":"x"},{"id":"g4","name":"未知等级","rating":1.0,"spoiler":3}]}]}""",
             "v17",
         )!!
         assertEquals(listOf("Nitro+"), detail.developers)
-        assertEquals(listOf(0, 2, null), detail.tags.map { it.spoiler })
+        assertEquals(listOf(0, 2, null, null), detail.tags.map { it.spoiler })
         assertThrows(VndbError.ParseFailure::class.java) {
             VndbJson.parseDetailResponse("""{"results":[{"id":"v17","title":"x","tags":[{"id":"g1"}]}]}""", "v17")
         }
@@ -111,8 +123,13 @@ class VndbJsonTest {
 
     @Test
     fun ulistPageRequiresBooleanMoreAndRejectsEmptyMorePage() {
-        val one = """{"results":[{"id":"v17","vote":85,"labels":[{"id":2,"label":"Finished"},{"id":7,"label":"Voted"}],"added":1,"lastmod":2,"voted":3,"vn":{"id":"v17","title":"x","alttitle":null,"released":null,"rating":null,"votecount":null,"image":null}}],"more":true}"""
-        assertTrue(VndbJson.parseUlistPage(one).more)
+        val one = """{"results":[{"id":"v17","vote":85,"labels":[{"id":2,"label":"Finished"},{"id":7,"label":"Voted"}],"added":1,"lastmod":2,"voted":3,"vn":{"title":"x","alttitle":null,"released":null,"rating":null,"votecount":null,"image":null}}],"more":true}"""
+        val parsed = VndbJson.parseUlistPage(one)
+        assertTrue(parsed.more)
+        val entry = parsed.entries.single()
+        assertEquals("v17", entry.id)
+        assertEquals("v17", entry.vn.id)
+        assertEquals(entry.id, entry.vn.id)
         assertThrows(VndbError.ParseFailure::class.java) {
             VndbJson.parseUlistPage(one.replace("\"more\":true", "\"more\":\"true\""))
         }
@@ -126,6 +143,12 @@ class VndbJsonTest {
         assertThrows(VndbError.ParseFailure::class.java) {
             VndbJson.parseBaselineResponse(
                 """{"results":[{"id":"v17","vote":9,"labels":[],"lastmod":null,"voted":null}]}""",
+                "v17",
+            )
+        }
+        assertThrows(VndbError.ParseFailure::class.java) {
+            VndbJson.parseBaselineResponse(
+                """{"results":[{"id":"v18","vote":85,"labels":[],"lastmod":null,"voted":null}]}""",
                 "v17",
             )
         }
@@ -147,6 +170,9 @@ class VndbJsonTest {
         assertTrue(table.labels.last().isPrivate)
         assertThrows(VndbError.ParseFailure::class.java) {
             VndbJson.parseLabelTable("""{"labels":[{"id":"1","label":"Playing"}]}""")
+        }
+        assertThrows(VndbError.ParseFailure::class.java) {
+            VndbJson.parseLabelTable("""{"labels":[{"id":1,"label":"Playing","private":"true"}]}""")
         }
     }
 
