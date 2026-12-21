@@ -1,17 +1,17 @@
 # lwq的宝库
 
-安卓待办 + 日历应用。支持 Material 3 和 MIUIX 两套皮肤，目前主要在 Android 17 真机上开发和验证。
+安卓待办 + 日历应用。支持 Material 3、MIUIX 和 Blue Archive 三种界面风格，目前主要在 Android 17 真机上开发和验证。
 
 ## 下载
 
-[v0.1.0 调试包](https://github.com/lwqlikecode/lwq-vault/releases/download/v0.1.0/lwq-vault-v0.1.0-debug.apk)
+[v0.2.0 调试包](https://github.com/lwqlikecode/lwq-vault/releases/download/v0.2.0/lwq-vault-v0.2.0-debug.apk)
 
-Android 8.0 及以上，约 16.3 MiB。这个包使用调试签名，主要用来安装测试。
+Android 8.0 及以上，约 16.2 MiB。这个包使用调试签名，主要用来安装测试。
 
 SHA-256：
 
 ```text
-e0e2802988177addd4be0cd5b50cdd9a4989202052885651e6534bc1d380b820
+58fa76b1376e5da37573450e431aa889987623178761ba7cf1be5c3b72214bfa
 ```
 
 其他版本和源码包见 [Releases](https://github.com/lwqlikecode/lwq-vault/releases)。
