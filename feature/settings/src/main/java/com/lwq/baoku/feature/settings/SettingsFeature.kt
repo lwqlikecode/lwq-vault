@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -20,6 +21,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import com.lwq.baoku.core.designsystem.LwqSkin
 import com.lwq.baoku.core.designsystem.LwqThemeMode
+import com.lwq.baoku.core.designsystem.components.LwqIcon
 import com.lwq.baoku.core.designsystem.components.LwqRadioRow
 import com.lwq.baoku.core.designsystem.components.LwqScreenTitle
 import com.lwq.baoku.core.designsystem.components.LwqSelectRow
@@ -27,13 +29,14 @@ import com.lwq.baoku.core.designsystem.components.LwqSettingsGroup
 import com.lwq.baoku.core.designsystem.components.LwqSettingsRow
 import com.lwq.baoku.core.designsystem.components.LwqSwitchRow
 import com.lwq.baoku.core.designsystem.glass.LwqGlassSupport
+import com.lwq.baoku.core.designsystem.hint
+import com.lwq.baoku.core.designsystem.label
 import com.lwq.baoku.core.designsystem.navigation.LwqNavBarStyle
 import com.lwq.baoku.core.designsystem.navigation.LocalBottomBarInset
 import com.lwq.baoku.core.designsystem.settings.LwqSettingsStore
 import com.lwq.baoku.core.designsystem.theme.LocalLwqSkin
 import com.lwq.baoku.core.designsystem.theme.LocalLwqTokens
 import com.lwq.baoku.core.featureapi.FeatureEntry
-import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
@@ -165,15 +168,24 @@ fun ThemeSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             when (skin) {
                 LwqSkin.Miuix -> LwqSelectRow(
                     title = "UI 引擎",
-                    options = skinOptions.map { it.label() },
+                    options = skinOptions.map { it.label },
                     selectedIndex = skinOptions.indexOf(LwqSettingsStore.skin).coerceAtLeast(0),
                     onSelect = { LwqSettingsStore.setSkin(context, skinOptions[it]) },
                 )
 
                 LwqSkin.Material3 -> skinOptions.forEach { option ->
                     LwqRadioRow(
-                        title = option.label(),
-                        subtitle = option.hint(),
+                        title = option.label,
+                        subtitle = option.hint,
+                        selected = LwqSettingsStore.skin == option,
+                        onClick = { LwqSettingsStore.setSkin(context, option) },
+                    )
+                }
+
+                LwqSkin.BlueArchive -> skinOptions.forEach { option ->
+                    LwqRadioRow(
+                        title = option.label,
+                        subtitle = option.hint,
                         selected = LwqSettingsStore.skin == option,
                         onClick = { LwqSettingsStore.setSkin(context, option) },
                     )
@@ -225,14 +237,17 @@ fun ThemeSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
 internal fun SettingsPageHeader(title: String, onBack: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         val tokens = LocalLwqTokens.current
-        MiuixIcon(
-            MiuixIcons.Regular.Back,
-            "返回",
-            Modifier
-                .size(40.dp)
+        LwqIcon(
+            icon = MiuixIcons.Regular.Back,
+            modifier = Modifier
+                .size(44.dp)
                 .clickable(onClick = onBack)
+                // Center the unchanged 24dp glyph inside the 44dp hit target.
+                .wrapContentSize(Alignment.Center)
                 .padding(8.dp),
-            tokens.colors.textPrimary,
+            size = 24.dp,
+            tint = tokens.colors.textPrimary,
+            contentDescription = "返回",
         )
         Spacer(Modifier.size(6.dp))
         LwqScreenTitle(title)
@@ -246,22 +261,11 @@ internal fun SettingsPageHeader(title: String, onBack: () -> Unit) {
 @Composable
 internal fun Chevron() {
     val tokens = LocalLwqTokens.current
-    MiuixIcon(
-        MiuixIcons.Regular.ChevronForward,
-        null,
-        Modifier.size(18.dp),
-        tokens.colors.textSecondary,
+    LwqIcon(
+        icon = MiuixIcons.Regular.ChevronForward,
+        size = 18.dp,
+        tint = tokens.colors.textSecondary,
     )
-}
-
-private fun LwqSkin.label(): String = when (this) {
-    LwqSkin.Material3 -> "Google Material 3"
-    LwqSkin.Miuix -> "MiuiX"
-}
-
-private fun LwqSkin.hint(): String = when (this) {
-    LwqSkin.Material3 -> "标准 Material Design 界面"
-    LwqSkin.Miuix -> "类 HyperOS 风格界面"
 }
 
 private fun LwqThemeMode.label(): String = when (this) {

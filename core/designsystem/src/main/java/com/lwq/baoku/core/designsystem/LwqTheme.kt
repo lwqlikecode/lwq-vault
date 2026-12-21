@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import com.lwq.baoku.core.designsystem.theme.BaTheme
 import com.lwq.baoku.core.designsystem.theme.LwqColors
 import com.lwq.baoku.core.designsystem.theme.LwqTokens
 import com.lwq.baoku.core.designsystem.theme.LocalLwqSkin
@@ -16,8 +17,24 @@ import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 
-/** Which design language the screens are rendered in. */
-enum class LwqSkin { Material3, Miuix }
+/** Which design language the screens are rendered in. Order is part of persisted names. */
+enum class LwqSkin { Material3, Miuix, BlueArchive }
+
+/** Display name of a skin in the theme picker. */
+val LwqSkin.label: String
+    get() = when (this) {
+        LwqSkin.Material3 -> "Google Material 3"
+        LwqSkin.Miuix -> "MiuiX"
+        LwqSkin.BlueArchive -> "Blue Archive"
+    }
+
+/** One-line description shown under [label] in the theme picker. */
+val LwqSkin.hint: String
+    get() = when (this) {
+        LwqSkin.Material3 -> "标准 Material Design 界面"
+        LwqSkin.Miuix -> "类 HyperOS 风格界面"
+        LwqSkin.BlueArchive -> "蔚蓝档案风格界面"
+    }
 
 /** Light/dark preference, independent of the skin. */
 enum class LwqThemeMode { System, Light, Dark }
@@ -37,8 +54,8 @@ fun LwqThemeMode.resolveDark(systemDark: Boolean): Boolean = when (this) {
  * above them, Material3 widgets need MaterialTheme) and then publishes the same
  * semantic tokens on top.
  *
- * [themeMode] is shared by both branches on purpose: Miuix's default controller does not
- * follow the system, so without this the two skins would disagree on light/dark.
+ * [themeMode] is shared by every skin on purpose: Miuix's default controller does not
+ * follow the system, so without this the skins would disagree on light/dark.
  */
 @Composable
 fun LwqTheme(
@@ -130,6 +147,16 @@ fun LwqTheme(
                             isLight = !darkTheme,
                         ),
                     )
+                    CompositionLocalProvider(LocalLwqTokens provides tokens, content = content)
+                }
+            }
+
+            LwqSkin.BlueArchive -> {
+                // Stock MaterialTheme host (never MiuixTheme above it), with every scheme
+                // role replaced by the Blue Archive palette so no baseline purple leaks in.
+                // Glass is disabled there too: LwqGlass only runs under LwqSkin.Miuix.
+                MaterialTheme(colorScheme = BaTheme.materialColors(darkTheme)) {
+                    val tokens = LwqTokens(colors = BaTheme.colors(darkTheme))
                     CompositionLocalProvider(LocalLwqTokens provides tokens, content = content)
                 }
             }

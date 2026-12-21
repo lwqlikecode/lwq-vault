@@ -20,7 +20,7 @@
 
 依赖方向单向向下：`feature:* → core:*`，`app → feature:* + core:*`。`core:*` 之间只允许 `data → database`、`sync/reminder/calendar → data`。任何 `core` 都不允许依赖 `feature`。
 
-`core:designsystem` 用 `api` 而不是 `implementation` 暴露 Compose 与 Miuix——否则每个 feature 各自带一套 Compose 版本，两个皮肤迟早漂移。
+`core:designsystem` 用 `api` 而不是 `implementation` 暴露 Compose 与 Miuix——否则每个 feature 各自带一套 Compose 版本，三个皮肤迟早漂移。
 
 ## 2. 可扩展性契约
 
@@ -231,7 +231,7 @@ class XxxFeature : FeatureEntry {
 
 **色散（7 采样）实测后关闭。** 同手势、同位置，`chromaticAberration` 0.5 与 0 两组图逐像素比：平均差 0.07/255、最大 8.7、9900 个采样点里只有 3 个超过阈值 6。原因是结构性的——强度正比于 `x*y`，峰值在四角，而四角正是折射位移最大的地方（split 落在已经糊掉的像素上），白底上 7 个 tap 读回同一个白。能力保留在 `LwqLensSpec` 与 shader 里，默认值为 0，球走单采样版本。
 
-Material 3 皮肤下 controller 恒为 null（`rememberLwqGlassController` 里判 skin），所以 M3 分支的渲染与加这个特性之前逐像素一致；设置页的开关也据此置灰。
+Material 3 与 Blue Archive 两个皮肤下 controller 恒为 null（`rememberLwqGlassController` 只在 skin 是 Miuix 时才建 controller，其余直接返回 null），所以 M3 分支的渲染与加这个特性之前逐像素一致；设置页的开关也据此置灰。
 
 ### 厚度与鲜度（`LwqInnerShadow` + `saturation`）
 
@@ -491,14 +491,19 @@ from × h + oldOffset == to × h + newOffset
 LwqTheme(skin, themeMode)          ← 唯一入口，页面不碰上游主题
 ├── themeMode.resolveDark(isSystemInDarkTheme()) → darkTheme
 ├── Miuix 分支    → MiuixTheme(ThemeController(Dark/Light))
-└── Material3 分支 → MaterialTheme(darkColorScheme/lightColorScheme)
-        ↓ 两支都发布
+├── Material3 分支 → MaterialTheme(darkColorScheme/lightColorScheme)
+└── BlueArchive 分支 → MaterialTheme(BaTheme.materialColors(darkTheme)) + BaTheme.colors(darkTheme)
+        ↓ 三支都发布
 LocalLwqTokens (LwqColors / LwqShapes / LwqSpacing) + LocalLwqSkin
         ↓
 LwqText · LwqButton · LwqCard · LwqIcon · LwqIconButton · LwqCheck · LwqFab
 LwqTextField · LwqSearchField · LwqChips · LwqDialogSheet · LwqEmptyState
 LwqNavigationBar · LwqNavigationRail
 ```
+
+**第三支皮肤（Blue Archive）的颜色语义。** 宿主仍是原版 Material 3：`theme/BaTheme.kt` 用 `materialColors(dark)` 换掉整份 ColorScheme，再用 `colors(dark)` 给出 `LwqColors`，所以 `BaTheme` 的取色不落回 baseline 紫、也不经 Miuix。语义是「天青当主色、黄当点缀、白色卡片、藏青文字」：`primary` = 天青 `#72DAFF`、`accent` = 黄 `#FFD340`（`LwqColors.accent` 用它，标题下的短黄线直接取 `tokens.colors.accent`，不再各写一份色值）；浅色表面是白 + 浅蓝 `#EAF4FF`，深色表面是深藏青（底 `#0B1B2B`、卡片 `#12283C`、浮层 `#1E3B58`）。形状与间距沿用默认 token，BA 只重定义颜色。装饰色常量只有一处来源：`components/BaComponentVisuals.kt` 的 `internal BaPalette`，`BaNavigationBar`、`BaBrandLogo`、`BaTheme` 以及各 `Lwq*` 组件的 BA 分支都引用它。玻璃只有 Miuix 才会成立，BA 与 M3 一样恒为 null。
+
+> 这一节描述的是代码结构，不是验收结论：三支皮肤的上机效果、BA 装饰在深色下的对比度都还要真机确认。
 
 页面只用 `Lwq*` 组件，禁止直接 import `top.yukonga.miuix.*` 或 `androidx.compose.material3.*` 的可视组件——那样另一个皮肤下必然崩（缺对应上游主题）。`androidx.compose.foundation` 的原语（`BasicText`、`BasicTextField`、`LazyColumn`、`Canvas`）**不受此限**，它们是跨皮肤中性的。
 
@@ -526,7 +531,7 @@ LwqNavigationBar · LwqNavigationRail
 
 ## 4.1 设置类界面
 
-`components/LwqSettings.kt` 提供一整套设置脚手架，两套皮肤共用布局，只有容器与尾部控件分支：
+`components/LwqSettings.kt` 提供一整套设置脚手架，三套皮肤共用布局；差异落在分组容器、选中行底色与尾部控件三处，下面两列只记 Miuix 与 Material 3，Blue Archive 另有分支（分组标题藏青字 + 短黄线、整组一张 `BaCardShape` 圆角卡、选中行浅蓝底并在左侧画一条青色竖边、`LwqSelectRow` 弹层用 `elevated`）：
 
 | 组件 | Miuix | Material 3 |
 |---|---|---|

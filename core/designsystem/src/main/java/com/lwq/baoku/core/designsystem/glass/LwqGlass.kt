@@ -97,8 +97,8 @@ class LwqGlassController internal constructor(
  * Null in three cases, and the caller does not distinguish them:
  *
  * 1. the user switched blur off;
- * 2. the active skin is Material 3 — glass is a MIUIX-only surface treatment, and the
- *    Material branch must keep rendering exactly as it does today;
+ * 2. the active skin is not MIUIX — glass is a MIUIX-only surface treatment, so both
+ *    Material 3 and Blue Archive return null and keep their own rendering;
  * 3. the platform is below API 33, where the library's effects are all inert.
  */
 @Composable

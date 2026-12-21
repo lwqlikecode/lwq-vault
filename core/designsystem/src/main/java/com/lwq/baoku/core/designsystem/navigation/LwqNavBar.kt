@@ -84,6 +84,8 @@ fun LwqNavigationBar(
     when (LocalLwqSkin.current) {
         LwqSkin.Miuix -> MiuixNavBar(style, items, currentId, onSelect, modifier, glass)
         LwqSkin.Material3 -> MaterialNavBar(style, items, currentId, onSelect, modifier)
+        // Blue Archive keeps its own opaque bar: `glass` is ignored by design.
+        LwqSkin.BlueArchive -> BaNavigationBar(style, items, currentId, onSelect, modifier)
     }
 }
 

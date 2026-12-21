@@ -48,6 +48,15 @@ fun LwqIcon(
             modifier = modifier.size(size),
             tint = color,
         )
+
+        // Blue Archive draws icons with the stock Material primitive under MaterialTheme;
+        // `color` is already the active skin's token, so no extra palette is read here.
+        LwqSkin.BlueArchive -> MaterialIcon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            modifier = modifier.size(size),
+            tint = color,
+        )
     }
 }
 

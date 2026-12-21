@@ -29,6 +29,8 @@ data class LwqColors(
     /** Always-visible 1dp outline for floating layers; works on white and on black. */
     val hairline: Color,
     val isLight: Boolean,
+    /** Sparing secondary emphasis (Blue Archive yellow); other skins alias [primary]. */
+    val accent: Color = primary,
 )
 
 @Immutable

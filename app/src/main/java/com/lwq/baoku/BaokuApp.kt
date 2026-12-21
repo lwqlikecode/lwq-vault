@@ -39,7 +39,9 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.lwq.baoku.core.designsystem.LwqLayoutMode
+import com.lwq.baoku.core.designsystem.LwqSkin
 import com.lwq.baoku.core.designsystem.LwqTheme
+import com.lwq.baoku.core.designsystem.components.baGeometricBackdrop
 import com.lwq.baoku.core.designsystem.glass.lwqGlassSource
 import com.lwq.baoku.core.designsystem.glass.rememberLwqGlassController
 import com.lwq.baoku.core.designsystem.navigation.LwqNavBarStyle
@@ -240,7 +242,17 @@ fun BaokuApp(deepLinkDelivery: DeepLinkDelivery? = null) {
                 modifier = Modifier
                     .fillMaxSize()
                     .lwqGlassSource(glass)
-                    .background(tokens.colors.background),
+                    .background(tokens.colors.background)
+                    // Only the Blue Archive skin paints the geometric backdrop, above the page
+                    // colour and below every screen; Material and Miuix keep the plain ground.
+                    // Static strokes: no animation, no pointer input, no inset change.
+                    .then(
+                        if (skin == LwqSkin.BlueArchive) {
+                            Modifier.baGeometricBackdrop(dark = !tokens.colors.isLight)
+                        } else {
+                            Modifier
+                        },
+                    ),
             ) {
                 if (mode != LwqLayoutMode.Compact) {
                     LwqNavigationRail(

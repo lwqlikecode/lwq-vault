@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
@@ -33,7 +34,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lwq.baoku.core.data.model.Task
 import com.lwq.baoku.core.data.model.TaskFilter
 import com.lwq.baoku.core.designsystem.LwqLayoutMode
+import com.lwq.baoku.core.designsystem.LwqSkin
 import com.lwq.baoku.core.designsystem.ListPaneWidth
+import com.lwq.baoku.core.designsystem.components.BaBrandLogo
 import com.lwq.baoku.core.designsystem.components.LwqChips
 import com.lwq.baoku.core.designsystem.components.LwqEmptyState
 import com.lwq.baoku.core.designsystem.components.LwqFab
@@ -41,6 +44,7 @@ import com.lwq.baoku.core.designsystem.components.LwqSearchField
 import com.lwq.baoku.core.designsystem.components.LwqText
 import com.lwq.baoku.core.designsystem.navigation.LocalBottomBarInset
 import com.lwq.baoku.core.designsystem.rememberLwqLayoutMode
+import com.lwq.baoku.core.designsystem.theme.LocalLwqSkin
 import com.lwq.baoku.core.designsystem.theme.LocalLwqTokens
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Tasks
@@ -199,6 +203,7 @@ private fun TaskListPane(
 ) {
     val tokens = LocalLwqTokens.current
     val inset = LocalBottomBarInset.current
+    val skin = LocalLwqSkin.current
     val filters = TaskFilter.entries
 
     Column(
@@ -212,13 +217,26 @@ private fun TaskListPane(
                 .padding(start = 20.dp, end = 20.dp, top = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            LwqText(
-                text = "待办",
-                fontSize = 27.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.weight(1f))
+            // The one brand position in the app: the title row is composed once per layout
+            // tier, so Compact, Medium's single pane and Expanded's left pane show one logo.
+            when (skin) {
+                LwqSkin.BlueArchive -> BaBrandLogo(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(max = 60.dp),
+                    contentDescription = "lwq的宝库",
+                )
+                LwqSkin.Material3, LwqSkin.Miuix -> {
+                    LwqText(
+                        text = "待办",
+                        fontSize = 27.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.weight(1f))
+                }
+            }
             if (tasks.isNotEmpty()) {
+                if (skin == LwqSkin.BlueArchive) Spacer(Modifier.width(12.dp))
                 LwqText(
                     text = "${tasks.count { !it.isDone }} 项",
                     fontSize = 13.sp,

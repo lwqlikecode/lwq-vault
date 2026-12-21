@@ -94,12 +94,14 @@ private fun RailEntry(icon: ImageVector, label: String, selected: Boolean, onCli
             when (skin) {
                 LwqSkin.Miuix -> MiuixIcon(icon, label, Modifier.size(22.dp), contentColor)
                 LwqSkin.Material3 -> MaterialIcon(icon, label, Modifier.size(22.dp), contentColor)
+                LwqSkin.BlueArchive -> MaterialIcon(icon, label, Modifier.size(22.dp), contentColor)
             }
         }
         Spacer(Modifier.height(2.dp))
         when (skin) {
             LwqSkin.Miuix -> MiuixText(label)
             LwqSkin.Material3 -> MaterialText(label, color = tokens.colors.textPrimary)
+            LwqSkin.BlueArchive -> MaterialText(label, color = tokens.colors.textPrimary)
         }
     }
 }

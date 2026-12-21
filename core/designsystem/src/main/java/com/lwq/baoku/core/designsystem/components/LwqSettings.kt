@@ -1,6 +1,7 @@
 package com.lwq.baoku.core.designsystem.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +24,9 @@ import androidx.compose.material3.Card as MaterialCard
 import androidx.compose.material3.CardDefaults as MaterialCardDefaults
 import androidx.compose.material3.Icon as MaterialIcon
 import androidx.compose.material3.RadioButton as MaterialRadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Switch as MaterialSwitch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text as MaterialText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,7 +35,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -99,6 +105,27 @@ fun LwqSettingsGroup(
                     modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 8.dp),
                     color = tokens.colors.textSecondary,
                 )
+
+                LwqSkin.BlueArchive -> Column(
+                    modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 10.dp),
+                ) {
+                    LwqText(
+                        text = title,
+                        color = if (tokens.colors.isLight) BaPalette.Navy else tokens.colors.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Box(
+                        Modifier
+                            .width(30.dp)
+                            .height(3.dp)
+                            .background(
+                                color = tokens.colors.accent,
+                                shape = RoundedCornerShape(2.dp),
+                            ),
+                    )
+                }
             }
         }
         when (skin) {
@@ -114,6 +141,15 @@ fun LwqSettingsGroup(
             LwqSkin.Material3 -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 content()
             }
+
+            LwqSkin.BlueArchive -> Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(BaCardShape)
+                    .background(tokens.colors.surface)
+                    .border(1.dp, BaPalette.Cyan.copy(alpha = 0.22f), BaCardShape),
+                content = content,
+            )
         }
     }
 }
@@ -133,6 +169,23 @@ private fun rowSurface(highlighted: Boolean): Modifier {
             color = if (highlighted) tokens.colors.primaryContainer else tokens.colors.surface,
             shape = RoundedCornerShape(16.dp),
         )
+
+        LwqSkin.BlueArchive -> if (highlighted) {
+            // The group card clips this row, so the edge lands inside its rounded corner.
+            // Pale blue is the light-scheme fill; dark mode uses the theme's container so
+            // the row text still contrasts.
+            val fill = if (tokens.colors.isLight) {
+                BaPalette.LightBlue
+            } else {
+                tokens.colors.primaryContainer
+            }
+            Modifier.drawBehind {
+                drawRect(fill)
+                drawRect(BaPalette.Cyan, size = Size(4.dp.toPx(), size.height))
+            }
+        } else {
+            Modifier
+        }
     }
 }
 
@@ -180,6 +233,7 @@ fun LwqRadioRow(
     onClick: () -> Unit,
 ) {
     val skin = LocalLwqSkin.current
+    val tokens = LocalLwqTokens.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -196,25 +250,47 @@ fun LwqRadioRow(
             LwqText(title)
             if (subtitle != null) {
                 Spacer(Modifier.height(3.dp))
-                LwqText(subtitle, color = LocalLwqTokens.current.colors.textSecondary)
+                LwqText(subtitle, color = tokens.colors.textSecondary)
             }
         }
         Spacer(Modifier.width(12.dp))
         when (skin) {
             LwqSkin.Miuix -> MiuixRadioButton(selected, onClick)
             LwqSkin.Material3 -> MaterialRadioButton(selected = selected, onClick = onClick)
+            LwqSkin.BlueArchive -> MaterialRadioButton(
+                selected = selected,
+                onClick = onClick,
+                colors = RadioButtonDefaults.colors(
+                    selectedColor = BaPalette.Cyan,
+                    unselectedColor = tokens.colors.textSecondary,
+                ),
+            )
         }
     }
 }
 
 @Composable
 fun LwqSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: Boolean = true) {
+    val tokens = LocalLwqTokens.current
     when (LocalLwqSkin.current) {
         LwqSkin.Miuix -> MiuixSwitch(checked, onCheckedChange, enabled = enabled)
         LwqSkin.Material3 -> MaterialSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
+        )
+
+        LwqSkin.BlueArchive -> MaterialSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = BaPalette.White,
+                checkedTrackColor = BaPalette.Cyan,
+                uncheckedThumbColor = tokens.colors.textPrimary,
+                uncheckedTrackColor = tokens.colors.surfaceVariant,
+                uncheckedBorderColor = tokens.colors.textSecondary.copy(alpha = 0.55f),
+            ),
         )
     }
 }
@@ -259,6 +335,7 @@ fun LwqSelectRow(
     onSelect: (Int) -> Unit,
 ) {
     val tokens = LocalLwqTokens.current
+    val skin = LocalLwqSkin.current
     val density = LocalDensity.current
     var expanded by remember { mutableStateOf(false) }
     var anchorRight by remember { mutableStateOf(0f) }
@@ -278,7 +355,10 @@ fun LwqSelectRow(
             onClick = { expanded = true },
             trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    LwqText(options.getOrElse(selectedIndex) { "" }, color = tokens.colors.textSecondary)
+                    LwqText(
+                        text = options.getOrElse(selectedIndex) { "" },
+                        color = tokens.colors.textSecondary,
+                    )
                     Spacer(Modifier.width(4.dp))
                     LeadingIcon(MiuixIcons.Basic.ArrowUpDown, size = 18.dp)
                 }
@@ -324,6 +404,9 @@ fun LwqSelectRow(
             val gap = 10.dp
             val cardWidthPx = with(density) { cardWidth.toPx() }
             val gapPx = with(density) { gap.toPx() }
+            val sheetShape = RoundedCornerShape(if (skin == LwqSkin.BlueArchive) 14.dp else 20.dp)
+            val sheetColor = tokens.colors.elevated
+            val sheetElevation = if (skin == LwqSkin.BlueArchive) 18.dp else 28.dp
 
             Column(
                 modifier = Modifier
@@ -344,8 +427,15 @@ fun LwqSelectRow(
                         scaleY = scale
                         transformOrigin = TransformOrigin(0.85f, 0f)
                     }
-                    .shadow(28.dp, RoundedCornerShape(20.dp), clip = false)
-                    .background(tokens.colors.elevated, RoundedCornerShape(20.dp))
+                    .shadow(sheetElevation, sheetShape, clip = false)
+                    .then(
+                        if (skin == LwqSkin.BlueArchive) {
+                            Modifier.clip(sheetShape)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .background(sheetColor, sheetShape)
                     .padding(vertical = 6.dp),
             ) {
                 options.forEachIndexed { index, label ->
@@ -353,6 +443,13 @@ fun LwqSelectRow(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .then(
+                                if (skin == LwqSkin.BlueArchive) {
+                                    rowSurface(selected)
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .clickable {
                                 onSelect(index)
                                 expanded = false
@@ -362,11 +459,23 @@ fun LwqSelectRow(
                     ) {
                         LwqText(
                             text = label,
-                            color = if (selected) tokens.colors.primary else tokens.colors.textPrimary,
+                            color = when {
+                                skin == LwqSkin.BlueArchive -> tokens.colors.textPrimary
+                                selected -> tokens.colors.primary
+                                else -> tokens.colors.textPrimary
+                            },
                         )
                         Spacer(Modifier.weight(1f))
                         if (selected) {
-                            LeadingIcon(MiuixIcons.Basic.Check, size = 18.dp, tint = tokens.colors.primary)
+                            LeadingIcon(
+                                MiuixIcons.Basic.Check,
+                                size = 18.dp,
+                                tint = if (skin == LwqSkin.BlueArchive) {
+                                    tokens.colors.textPrimary
+                                } else {
+                                    tokens.colors.primary
+                                },
+                            )
                         }
                     }
                 }
@@ -382,10 +491,11 @@ private fun LeadingIcon(
     tint: Color? = null,
 ) {
     val tokens = LocalLwqTokens.current
+    val skin = LocalLwqSkin.current
     val color = tint ?: tokens.colors.textSecondary
-    when (LocalLwqSkin.current) {
+    when (skin) {
         LwqSkin.Miuix -> MiuixIcon(icon, null, Modifier.size(size), color)
-        LwqSkin.Material3 -> MaterialIcon(
+        LwqSkin.Material3, LwqSkin.BlueArchive -> MaterialIcon(
             imageVector = icon,
             contentDescription = null,
             modifier = Modifier.size(size),
