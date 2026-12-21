@@ -2,7 +2,9 @@ package com.lwq.baoku.feature.vndb.api
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
 import java.util.concurrent.CopyOnWriteArrayList
@@ -15,6 +17,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -33,11 +36,24 @@ class VndbPublicApiTest {
         val body: String,
     )
 
+    private class CountingInputStream(private val delegate: InputStream) : InputStream() {
+        var bytesRead = 0
+            private set
+
+        override fun read(): Int = delegate.read().also { if (it >= 0) bytesRead += 1 }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+            delegate.read(buffer, offset, length).also { if (it > 0) bytesRead += it }
+
+        override fun close() = delegate.close()
+    }
+
     private lateinit var server: HttpServer
     private lateinit var executor: ExecutorService
     private lateinit var base: String
     private val requests = CopyOnWriteArrayList<RecordedRequest>()
     private val redirectedHits = AtomicInteger()
+    private val droppedPostHits = AtomicInteger()
     @Volatile
     private var responder: (RecordedRequest, HttpExchange) -> Unit = { _, exchange ->
         exchange.respond(200, "{}")
@@ -146,6 +162,33 @@ class VndbPublicApiTest {
         assertEquals("application/json", request.contentType)
         assertTrue(request.body.contains("\"search\""))
         assertFalse(JSONObject(request.body).has("count"))
+
+        val boundaryBody = """{"results":[{"id":"v17","title":"边界"}]}"""
+        val limit = boundaryBody.toByteArray(Charsets.UTF_8).size
+        responder = { _, exchange -> exchange.respond(200, boundaryBody) }
+        val limited = VndbTransport(base, maxJsonBytes = limit)
+        assertEquals(
+            boundaryBody,
+            limited.execute(
+                "POST",
+                "/vn",
+                body = VndbJson.searchRequest("边界"),
+                expectedStatus = 200,
+            ),
+        )
+
+        responder = { _, exchange -> exchange.respond(200, boundaryBody + " ") }
+        assertEquals(
+            VndbError.ParseFailure,
+            failureOf {
+                limited.execute(
+                    "POST",
+                    "/vn",
+                    body = VndbJson.searchRequest("边界"),
+                    expectedStatus = 200,
+                )
+            },
+        )
     }
 
     @Test
@@ -190,6 +233,29 @@ class VndbPublicApiTest {
         failure as VndbError.HttpFailure
         assertEquals(500, failure.status)
         assertTrue(failure.detail!!.contains("server exploded"))
+
+        val unexpected = listOf(
+            200 to 201,
+            200 to 204,
+            201 to 204,
+            204 to 200,
+        )
+        for ((expectedStatus, actualStatus) in unexpected) {
+            responder = { _, exchange ->
+                exchange.respond(actualStatus, if (actualStatus == 204) "" else "unexpected")
+            }
+            val failure = failureOf {
+                VndbTransport(base).execute("GET", "/authinfo", expectedStatus = expectedStatus)
+            }
+            assertTrue(failure is VndbError.HttpFailure)
+            assertEquals(actualStatus, (failure as VndbError.HttpFailure).status)
+        }
+
+        VndbTransport("http://[::1]:8080/kana")
+        assertThrows(IllegalArgumentException::class.java) {
+            VndbTransport("http://example.invalid/kana")
+        }
+        Unit
     }
 
     @Test
@@ -226,10 +292,33 @@ class VndbPublicApiTest {
         assertTrue(detail.contains("[已脱敏]"))
         assertTrue(detail.length <= 300)
         assertFalse(failure.userMessage().contains(token))
+
+        assertEquals(16 * 1024, VndbTransport.ERROR_BODY_LIMIT)
+        val limit = VndbTransport.ERROR_BODY_LIMIT
+        val exactStream = CountingInputStream(ByteArrayInputStream(ByteArray(limit) { 'a'.code.toByte() }))
+        val exact = VndbTransport.readAtMost(exactStream, limit)
+        assertEquals(limit, exact.size)
+        assertEquals(limit, exactStream.bytesRead)
+
+        val overStream = CountingInputStream(ByteArrayInputStream(ByteArray(limit + 1) { 'b'.code.toByte() }))
+        val capped = VndbTransport.readAtMost(overStream, limit)
+        assertEquals(limit, capped.size)
+        assertEquals(limit, overStream.bytesRead)
     }
 
     @Test
-    fun timeoutAndBadJsonAreClassified() = runBlocking {
+    fun timeoutDroppedConnectionAndBadJsonAreClassified() = runBlocking {
+        responder = { _, exchange ->
+            droppedPostHits.incrementAndGet()
+            exchange.close()
+        }
+
+        val dropped = failureOf { client().searchVn("drop") }
+
+        assertEquals(1, droppedPostHits.get())
+        assertTrue(dropped is VndbError.NetworkFailure)
+        assertEquals(NetworkFailureKind.Connection, (dropped as VndbError.NetworkFailure).kind)
+
         responder = { _, exchange ->
             try {
                 Thread.sleep(300)

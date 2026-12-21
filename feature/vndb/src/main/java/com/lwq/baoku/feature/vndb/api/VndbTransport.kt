@@ -21,7 +21,7 @@ class VndbTransport internal constructor(
     init {
         val uri = URI(base)
         val scheme = uri.scheme?.lowercase()
-        val host = uri.host?.lowercase()
+        val host = uri.host?.lowercase()?.removeSurrounding("[", "]")
         val loopback = host == "127.0.0.1" || host == "::1" || host == "localhost"
         require(host != null && (scheme == "https" || (scheme == "http" && loopback))) {
             "VNDB 生产基址必须是 HTTPS；仅回环测试允许 HTTP"
@@ -51,9 +51,11 @@ class VndbTransport internal constructor(
                 active.setRequestProperty("Authorization", "Token $token")
             }
             if (body != null) {
+                val bytes = body.toByteArray(Charsets.UTF_8)
                 active.doOutput = true
+                active.setFixedLengthStreamingMode(bytes.size)
                 active.setRequestProperty("Content-Type", "application/json")
-                active.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                active.outputStream.use { it.write(bytes) }
             }
             val status = active.responseCode
             if (status != expectedStatus) {
@@ -110,24 +112,24 @@ class VndbTransport internal constructor(
             output.toByteArray()
         }
 
-    private fun readAtMost(stream: InputStream, limit: Int): ByteArray =
-        stream.use { input ->
-            val output = ByteArrayOutputStream()
-            val buffer = ByteArray(8 * 1024)
-            var remaining = limit
-            while (remaining > 0) {
-                val count = input.read(buffer, 0, minOf(buffer.size, remaining))
-                if (count < 0) break
-                if (count == 0) continue
-                output.write(buffer, 0, count)
-                remaining -= count
-            }
-            output.toByteArray()
-        }
-
-    private companion object {
+    internal companion object {
         const val ERROR_BODY_LIMIT = 16 * 1024
-        const val DETAIL_LIMIT = 300
-        const val REDACTED = "[已脱敏]"
+        private const val DETAIL_LIMIT = 300
+        private const val REDACTED = "[已脱敏]"
+
+        fun readAtMost(stream: InputStream, limit: Int): ByteArray =
+            stream.use { input ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(8 * 1024)
+                var remaining = limit
+                while (remaining > 0) {
+                    val count = input.read(buffer, 0, minOf(buffer.size, remaining))
+                    if (count < 0) break
+                    if (count == 0) continue
+                    output.write(buffer, 0, count)
+                    remaining -= count
+                }
+                output.toByteArray()
+            }
     }
 }
