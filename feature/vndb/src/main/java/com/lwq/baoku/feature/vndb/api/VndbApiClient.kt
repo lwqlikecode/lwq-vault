@@ -6,7 +6,7 @@ import kotlinx.coroutines.withContext
 
 class VndbApiClient internal constructor(
     private val transport: VndbTransport,
-    @Suppress("unused") private val tokenProvider: () -> String?,
+    private val tokenProvider: () -> String?,
 ) : VndbRemote {
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) {
         try {
@@ -17,6 +17,8 @@ class VndbApiClient internal constructor(
             throw VndbError.NetworkFailure(NetworkFailureKind.Connection, error)
         }
     }
+
+    private fun requireToken(): String = tokenProvider() ?: throw VndbError.Unauthorized
 
     override suspend fun authInfo(token: String): AuthInfo = io {
         VndbJson.parseAuthInfo(
@@ -35,6 +37,50 @@ class VndbApiClient internal constructor(
             transport.execute("POST", "/vn", body = VndbJson.detailRequest(vnId), expectedStatus = 200),
             vnId,
         )
+    }
+
+    override suspend fun ulistPage(user: String, page: Int): UlistPage = io {
+        VndbJson.parseUlistPage(
+            transport.execute(
+                "POST",
+                "/ulist",
+                body = VndbJson.ulistPageRequest(user, page),
+                token = requireToken(),
+                expectedStatus = 200,
+            ),
+        )
+    }
+
+    override suspend fun baseline(user: String, vnId: String): ListBaseline? = io {
+        VndbJson.parseBaselineResponse(
+            transport.execute(
+                "POST",
+                "/ulist",
+                body = VndbJson.baselineRequest(user, vnId),
+                token = requireToken(),
+                expectedStatus = 200,
+            ),
+            vnId,
+        )
+    }
+
+    override suspend fun labels(): LabelTable = io {
+        VndbJson.parseLabelTable(
+            transport.execute("GET", "/ulist_labels", token = requireToken(), expectedStatus = 200),
+        )
+    }
+
+    override suspend fun patchUlist(vnId: String, patch: UlistPatch) {
+        io {
+            transport.execute(
+                "PATCH",
+                "/ulist/$vnId",
+                body = VndbJson.patchRequest(patch),
+                token = requireToken(),
+                expectedStatus = 204,
+            )
+            Unit
+        }
     }
 
     companion object {
