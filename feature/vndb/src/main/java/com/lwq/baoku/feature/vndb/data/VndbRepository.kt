@@ -525,6 +525,9 @@ class VndbRepository internal constructor(
      * 与 loadBaseline 共用 baselineRevision 栅栏：发起时记录 revision，发布结果（含远程 null
      * 标 stale）前在 stateLock 内复核 generation 与 revision 并推进 revision，使更早发起、
      * 更晚返回的读取或重读不得覆盖本次结果，也避免旧读取清掉本次标出的 stale。
+     * 非 null 结果会就地更新 _mine 或把 _mineStale 置 true，因此在同一临界区按 patchAndReread
+     * 既有约定推进 mineAttempt 并清空 mineContinuation，作废此前发起的 loadMine/retryMine；
+     * 远程 null 只标 baseline stale，不触碰 mine 状态，不参与 mineAttempt 栅栏。
      * 失败路径未发布任何状态，沿用既有约定：仅代际变化返回 Stale，否则 Failure。
      */
     suspend fun confirmReread(vnId: String): VndbOutcome<ListBaseline?> {
@@ -558,6 +561,9 @@ class VndbRepository internal constructor(
                         _baselines.value = _baselines.value + (vnId to refreshed)
                         _staleVnIds.value = _staleVnIds.value - vnId
                         _writeVersion.value = _writeVersion.value + 1
+                        // 只重读结果与已提交写回同等优先：作废此前发起的列表加载与续读。
+                        mineAttempt += 1
+                        mineContinuation = null
                         if (wasInList) {
                             _mine.value = _mine.value.map { entry ->
                                 if (entry.id == vnId) {
