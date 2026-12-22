@@ -129,7 +129,7 @@ class VndbRepositoryReadTest {
             pages += user to page
             return pageHandler(user, page)
         }
-        override suspend fun baseline(user: String, vnId: String): ListBaseline? {
+        override suspend fun baseline(user: String, vnId: String, token: String?): ListBaseline? {
             calls += "baseline:$vnId"
             return baselineHandler(user, vnId)
         }

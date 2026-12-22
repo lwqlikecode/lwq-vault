@@ -53,13 +53,13 @@ class VndbApiClient internal constructor(
         )
     }
 
-    override suspend fun baseline(user: String, vnId: String): ListBaseline? = io {
+    override suspend fun baseline(user: String, vnId: String, token: String?): ListBaseline? = io {
         VndbJson.parseBaselineResponse(
             transport.execute(
                 "POST",
                 "/ulist",
                 body = VndbJson.baselineRequest(user, vnId),
-                token = requireToken(),
+                token = token ?: requireToken(),
                 expectedStatus = 200,
             ),
             vnId,

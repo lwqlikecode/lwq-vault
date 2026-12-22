@@ -465,7 +465,7 @@ class VndbRepository internal constructor(
                     if (!isLoggedGenerationCurrentLocked(generation)) return@withContext VndbOutcome.Stale
                 }
                 val refreshed = try {
-                    remote.baseline(logged.account.auth.id, vnId)
+                    remote.baseline(logged.account.auth.id, vnId, token)
                 } catch (error: VndbError) {
                     return@withContext synchronized(stateLock) {
                         if (!isLoggedGenerationCurrentLocked(generation)) {

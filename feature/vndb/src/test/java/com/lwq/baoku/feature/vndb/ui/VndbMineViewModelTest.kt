@@ -68,7 +68,7 @@ class VndbMineViewModelTest {
             return pageHandler(page)
         }
 
-        override suspend fun baseline(user: String, vnId: String): ListBaseline? = null
+        override suspend fun baseline(user: String, vnId: String, token: String?): ListBaseline? = null
 
         override suspend fun labels(): LabelTable = LabelTable(emptyList())
 

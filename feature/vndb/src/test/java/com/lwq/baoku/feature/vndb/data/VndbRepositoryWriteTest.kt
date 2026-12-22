@@ -86,7 +86,7 @@ class VndbRepositoryWriteTest {
             return UlistPage(mineEntries, false)
         }
 
-        override suspend fun baseline(user: String, vnId: String): ListBaseline? {
+        override suspend fun baseline(user: String, vnId: String, token: String?): ListBaseline? {
             baselineCalls += 1
             baselineHandler?.let { return it(user, vnId) }
             baselineGate?.await()

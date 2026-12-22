@@ -147,18 +147,20 @@ class VndbRepositoryPatchTransportTest {
     private class HoldableDispatcher : CoroutineDispatcher() {
         private val delegate = Dispatchers.IO
         private val lock = Any()
-        private var armNext = false
+        private var dispatchCount = 0
+        private var holdAt = -1
         private var held: Pair<CoroutineContext, Runnable>? = null
         val heldSignal = CountDownLatch(1)
 
-        fun armNext() {
-            synchronized(lock) { armNext = true }
+        fun holdAfterDispatchCount(count: Int) {
+            synchronized(lock) { holdAt = dispatchCount + count }
         }
 
         override fun dispatch(context: CoroutineContext, block: Runnable) {
             val captured = synchronized(lock) {
-                if (armNext) {
-                    armNext = false
+                dispatchCount += 1
+                if (dispatchCount == holdAt) {
+                    holdAt = -1
                     (context to block).also { held = it }
                 } else {
                     null
@@ -213,7 +215,7 @@ class VndbRepositoryPatchTransportTest {
         val repo = VndbRepository.create(context, transport, MemoryStore(OLD_TOKEN), dispatcher)
         ready(repo)
 
-        dispatcher.armNext()
+        dispatcher.holdAfterDispatchCount(1)
         val pending = async(Dispatchers.Default) { repo.patchAndReread("v17", draft) }
         assertTrue("PATCH 应已通过代际/基线检查并到达 IO 派发点", dispatcher.heldSignal.await(5, TimeUnit.SECONDS))
         assertEquals("派发被扣住时 transport 尚未收到 PATCH", 0, transport.patchCalls.get())
@@ -253,12 +255,61 @@ class VndbRepositoryPatchTransportTest {
         assertEquals(OLD_TOKEN, patch.token)
         assertEquals(1, transport.patchCalls.get())
         assertEquals(2, transport.baselineCalls.get())
+        val baselineRequests = transport.requests.filter { request ->
+            request.method == "POST" &&
+                request.path == "/ulist" &&
+                JSONObject(request.body!!).has("filters")
+        }
+        assertEquals(2, baselineRequests.size)
+        assertEquals("同代际强制重读必须沿用本轮捕获 token", OLD_TOKEN, baselineRequests.last().token)
+        assertEquals("u12345", JSONObject(baselineRequests.last().body!!).getString("user"))
         assertFalse("仅同代际合法写回才发布结果", repo.baselines.value.isEmpty())
         assertEquals(REFRESHED, repo.baselines.value["v17"])
         assertEquals(listOf(2, 5, 7), repo.mine.value.single().labels.map { it.id })
         assertEquals(90, repo.mine.value.single().vote)
         assertEquals(1L, repo.writeVersion.value)
         assertTrue(repo.staleVnIds.value.isEmpty())
+    }
+
+    @Test
+    fun forcedRereadAfter204KeepsCapturedTokenWhenAccountSwitchesBeforeIoDispatch() = runBlocking {
+        val transport = ScriptedTransport()
+        val dispatcher = HoldableDispatcher()
+        val repo = VndbRepository.create(context, transport, MemoryStore(OLD_TOKEN), dispatcher)
+        ready(repo)
+
+        // 下一次 API 派发是 PATCH，再下一次是 204 后被强制发起的重读。
+        dispatcher.holdAfterDispatchCount(2)
+        val pending = async(Dispatchers.Default) { repo.patchAndReread("v17", draft) }
+        assertTrue("重读应已通过重读前代际检查并到达 IO 派发点", dispatcher.heldSignal.await(5, TimeUnit.SECONDS))
+        assertEquals("PATCH 已真实完成 204", 1, transport.patchCalls.get())
+        assertEquals("重读被扣在 transport/取 token 之前", 1, transport.baselineCalls.get())
+
+        val switched = repo.verifyAndSave(NEW_TOKEN)
+        assertTrue(switched is VndbOutcome.Success)
+        assertEquals(NEW_TOKEN, repo.currentTokenForTest())
+        assertEquals("u54321", (repo.session.value as AccountSession.LoggedIn).account.auth.id)
+
+        dispatcher.releaseHeld()
+        assertEquals(VndbOutcome.Stale, pending.await())
+
+        val baselineRequests = transport.requests.filter { request ->
+            request.method == "POST" &&
+                request.path == "/ulist" &&
+                JSONObject(request.body!!).has("filters")
+        }
+        assertEquals("初始读取 + 强制重读", 2, baselineRequests.size)
+        val reread = baselineRequests.last()
+        assertEquals("旧代际强制重读必须使用本轮捕获 token", OLD_TOKEN, reread.token)
+        assertNotEquals("换号后的重读不得晚取新账号 token", NEW_TOKEN, reread.token)
+        assertEquals("u12345", JSONObject(reread.body!!).getString("user"))
+        assertEquals(200, reread.expectedStatus)
+        assertEquals(1, transport.patchCalls.get())
+        assertTrue(repo.baselines.value.isEmpty())
+        assertTrue(repo.staleVnIds.value.isEmpty())
+        assertTrue(repo.mine.value.isEmpty())
+        assertEquals(0L, repo.writeVersion.value)
+        assertTrue(repo.session.value is AccountSession.LoggedIn)
     }
 
     @Test
