@@ -137,7 +137,7 @@ class VndbRepositoryReadTest {
             calls += "labels"
             return labelsHandler()
         }
-        override suspend fun patchUlist(vnId: String, patch: UlistPatch) {
+        override suspend fun patchUlist(vnId: String, patch: UlistPatch, token: String) {
             calls += "patch:$vnId"
             patchHandler(vnId, patch)
         }

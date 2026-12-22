@@ -80,7 +80,7 @@ class VndbRepositoryConfirmRereadTest {
             ),
         )
 
-        override suspend fun patchUlist(vnId: String, patch: UlistPatch) {
+        override suspend fun patchUlist(vnId: String, patch: UlistPatch, token: String) {
             patchCalls += 1
         }
     }

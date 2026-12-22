@@ -96,7 +96,7 @@ class VndbRepositoryWriteTest {
 
         override suspend fun labels() = labelsValue
 
-        override suspend fun patchUlist(vnId: String, patch: UlistPatch) {
+        override suspend fun patchUlist(vnId: String, patch: UlistPatch, token: String) {
             patchCalls += 1
             patchGate?.await()
             patchError?.let { throw it }

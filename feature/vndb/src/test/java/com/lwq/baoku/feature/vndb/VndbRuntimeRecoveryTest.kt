@@ -107,7 +107,7 @@ class VndbRuntimeRecoveryTest {
 
         override suspend fun labels(): LabelTable = error("unused")
 
-        override suspend fun patchUlist(vnId: String, patch: UlistPatch): Unit = error("unused")
+        override suspend fun patchUlist(vnId: String, patch: UlistPatch, token: String): Unit = error("unused")
     }
 
     @Before

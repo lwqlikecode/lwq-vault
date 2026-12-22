@@ -13,6 +13,7 @@ import com.lwq.baoku.feature.vndb.api.VnSummary
 import com.lwq.baoku.feature.vndb.api.VndbApiClient
 import com.lwq.baoku.feature.vndb.api.VndbError
 import com.lwq.baoku.feature.vndb.api.VndbRemote
+import com.lwq.baoku.feature.vndb.api.VndbTransport
 import com.lwq.baoku.feature.vndb.auth.AccountSession
 import com.lwq.baoku.feature.vndb.auth.AccountSnapshot
 import com.lwq.baoku.feature.vndb.auth.VndbSessionStore
@@ -23,6 +24,7 @@ import com.lwq.baoku.feature.vndb.domain.PatchPlan
 import com.lwq.baoku.feature.vndb.domain.buildPatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -416,12 +418,14 @@ class VndbRepository internal constructor(
     suspend fun patchAndReread(vnId: String, draft: FavoriteDraft): VndbOutcome<WriteResult> {
         if (!VndbRoutes.isValidVnId(vnId)) return VndbOutcome.Failure(VndbError.InvalidInput)
         val logged: AccountSession.LoggedIn
+        val token: String
         synchronized(stateLock) {
             val current = loggedInLocked() ?: return VndbOutcome.Failure(VndbError.Unauthorized)
             if (!current.account.access.canRead || !current.account.access.canWrite) {
                 return VndbOutcome.Failure(VndbError.Forbidden)
             }
             logged = current
+            token = tokenCache.get() ?: return VndbOutcome.Failure(VndbError.Unauthorized)
         }
         val generation = logged.generation
         if (!writeInFlight.compareAndSet(false, true)) return VndbOutcome.Success(WriteResult.Busy)
@@ -442,7 +446,10 @@ class VndbRepository internal constructor(
                 is PatchPlan.Ready -> plan.patch
             }
             try {
-                remote.patchUlist(vnId, patch)
+                // 阻塞传输一旦发起，取消不得让真实返回的 204 跳过重读与收尾。
+                withContext(NonCancellable) {
+                    remote.patchUlist(vnId, patch, token)
+                }
             } catch (error: VndbError) {
                 return synchronized(stateLock) {
                     if (!isLoggedGenerationCurrentLocked(generation)) {
@@ -600,10 +607,25 @@ class VndbRepository internal constructor(
     }
 
     companion object {
-        fun create(context: Context): VndbRepository {
+        fun create(context: Context): VndbRepository =
+            assemble(VndbTokenStore.create(context.applicationContext), VndbApiClient::production)
+
+        internal fun create(
+            context: Context,
+            transport: VndbTransport,
+            tokenStore: VndbTokenPersistence = VndbTokenStore.create(context.applicationContext),
+            ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        ): VndbRepository = assemble(tokenStore) { provider ->
+            VndbApiClient(transport, provider, ioDispatcher)
+        }
+
+        private fun assemble(
+            tokenStore: VndbTokenPersistence,
+            createRemote: (() -> String?) -> VndbRemote,
+        ): VndbRepository {
             lateinit var created: VndbRepository
-            val remote = VndbApiClient.production { created.currentTokenForTest() }
-            created = VndbRepository(remote, VndbTokenStore.create(context.applicationContext))
+            val remote = createRemote { created.currentTokenForTest() }
+            created = VndbRepository(remote, tokenStore)
             return created
         }
     }

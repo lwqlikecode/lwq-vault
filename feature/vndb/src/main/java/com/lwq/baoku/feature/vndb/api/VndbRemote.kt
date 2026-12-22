@@ -7,5 +7,5 @@ interface VndbRemote {
     suspend fun ulistPage(user: String, page: Int): UlistPage
     suspend fun baseline(user: String, vnId: String): ListBaseline?
     suspend fun labels(): LabelTable
-    suspend fun patchUlist(vnId: String, patch: UlistPatch)
+    suspend fun patchUlist(vnId: String, patch: UlistPatch, token: String)
 }

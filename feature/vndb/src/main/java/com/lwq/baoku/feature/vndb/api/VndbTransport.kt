@@ -10,7 +10,7 @@ import java.net.URL
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
-class VndbTransport internal constructor(
+open class VndbTransport internal constructor(
     baseUrl: String,
     private val connectTimeoutMs: Int = 15_000,
     private val readTimeoutMs: Int = 20_000,
@@ -31,7 +31,7 @@ class VndbTransport internal constructor(
         }
     }
 
-    fun execute(
+    open fun execute(
         method: String,
         path: String,
         body: String? = null,

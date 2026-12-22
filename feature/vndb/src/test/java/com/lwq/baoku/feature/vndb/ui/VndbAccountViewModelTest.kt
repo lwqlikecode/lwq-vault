@@ -81,7 +81,7 @@ class VndbAccountViewModelTest {
 
         override suspend fun labels(): LabelTable = LabelTable(emptyList())
 
-        override suspend fun patchUlist(vnId: String, patch: UlistPatch) = Unit
+        override suspend fun patchUlist(vnId: String, patch: UlistPatch, token: String) = Unit
     }
 
     private fun awaitUntil(description: String, condition: () -> Boolean) {

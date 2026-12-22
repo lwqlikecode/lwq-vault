@@ -114,7 +114,7 @@ class VndbDetailViewModelTest {
             return labelsHandler()
         }
 
-        override suspend fun patchUlist(vnId: String, patch: UlistPatch) {
+        override suspend fun patchUlist(vnId: String, patch: UlistPatch, token: String) {
             patchCalls += patch
             patchHandler(vnId, patch)
         }

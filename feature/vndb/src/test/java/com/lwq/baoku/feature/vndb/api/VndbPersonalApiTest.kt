@@ -233,6 +233,7 @@ class VndbPersonalApiTest {
         client().patchUlist(
             "v17",
             UlistPatch(labelsSet = listOf(2), labelsUnset = listOf(1), vote = 85, includeVote = true),
+            token,
         )
 
         val request = requests.single()
@@ -259,7 +260,7 @@ class VndbPersonalApiTest {
 
         responder = { _, exchange -> exchange.respond(200, "{}") }
         val failure = failureOf {
-            client().patchUlist("v17", UlistPatch(labelsSet = listOf(2), vote = 85, includeVote = true))
+            client().patchUlist("v17", UlistPatch(labelsSet = listOf(2), vote = 85, includeVote = true), token)
         }
         assertTrue(failure is VndbError.HttpFailure)
         assertEquals(200, (failure as VndbError.HttpFailure).status)
@@ -275,7 +276,7 @@ class VndbPersonalApiTest {
             responder = { _, exchange -> exchange.respond(status, "denied") }
 
             val failure = failureOf {
-                client().patchUlist("v17", UlistPatch(vote = 85, includeVote = true))
+                client().patchUlist("v17", UlistPatch(vote = 85, includeVote = true), token)
             }
 
             assertEquals(expected, failure)

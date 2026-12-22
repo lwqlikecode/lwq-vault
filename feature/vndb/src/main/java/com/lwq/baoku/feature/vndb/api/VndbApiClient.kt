@@ -1,14 +1,16 @@
 package com.lwq.baoku.feature.vndb.api
 
 import java.io.IOException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class VndbApiClient internal constructor(
     private val transport: VndbTransport,
     private val tokenProvider: () -> String?,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : VndbRemote {
-    private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) {
+    private suspend fun <T> io(block: () -> T): T = withContext(ioDispatcher) {
         try {
             block()
         } catch (error: VndbError) {
@@ -70,13 +72,13 @@ class VndbApiClient internal constructor(
         )
     }
 
-    override suspend fun patchUlist(vnId: String, patch: UlistPatch) {
+    override suspend fun patchUlist(vnId: String, patch: UlistPatch, token: String) {
         io {
             transport.execute(
                 "PATCH",
                 "/ulist/$vnId",
                 body = VndbJson.patchRequest(patch),
-                token = requireToken(),
+                token = token,
                 expectedStatus = 204,
             )
             Unit
