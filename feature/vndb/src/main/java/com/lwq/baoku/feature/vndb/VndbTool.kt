@@ -1,6 +1,7 @@
 package com.lwq.baoku.feature.vndb
 
 import android.content.Context
+import android.util.Log
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
@@ -14,17 +15,71 @@ import com.lwq.baoku.feature.vndb.ui.VndbDetailScreen
 import com.lwq.baoku.feature.vndb.ui.VndbEntryScreen
 import com.lwq.baoku.feature.vndb.ui.VndbMineScreen
 import com.lwq.baoku.feature.vndb.ui.VndbSearchScreen
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Favorites
 
 object VndbRuntime {
+    private const val LogTag = "VndbRuntime"
+
     @Volatile
     private var repository: VndbRepository? = null
 
+    /**
+     * Owns initialization for the same process lifetime as the cached [repository].
+     *
+     * Entry and Account call `initialize()` from a LaunchedEffect that dies with their
+     * composition. `/authinfo` is slow: opening Search/Mine/Detail while it is in flight used to
+     * cancel the only attempt and leave a stored token logged out. This scope belongs to no
+     * composition. SupervisorJob keeps one failure from cancelling other work; the handler only
+     * reports an unexpected failure. CancellationException is not caught, so cancellation keeps
+     * its coroutine meaning.
+     */
+    private val initScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
+            Log.e(LogTag, "VNDB initialization failed", error)
+        },
+    )
+
+    /**
+     * One-shot guard: non-null once initialization has been launched for this shared repository.
+     * It is set before the job starts and never cleared, so repeated acquisitions (including
+     * recompositions) neither launch a duplicate attempt nor retry a failed one. The repository's
+     * own `initialize()` keeps its mutex and failure semantics; Entry/Account still call it
+     * directly, so an explicit later call can retry a failed attempt exactly as before.
+     */
+    @Volatile
+    private var initJob: Job? = null
+
     fun repository(context: Context): VndbRepository {
-        repository?.let { return it }
+        val cached = repository
+        if (cached != null) {
+            ensureInitialized(cached)
+            return cached
+        }
         return synchronized(this) {
-            repository ?: VndbRepository.create(context.applicationContext).also { repository = it }
+            val shared = repository
+                ?: VndbRepository.create(context.applicationContext).also { repository = it }
+            ensureInitialized(shared)
+            shared
+        }
+    }
+
+    private fun ensureInitialized(shared: VndbRepository) {
+        if (initJob != null) return
+        synchronized(this) {
+            if (initJob != null) return
+            val job = initScope.launch(start = CoroutineStart.LAZY) {
+                shared.initialize()
+            }
+            initJob = job
+            job.start()
         }
     }
 }
