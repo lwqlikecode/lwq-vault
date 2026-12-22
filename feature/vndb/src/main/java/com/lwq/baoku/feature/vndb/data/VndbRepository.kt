@@ -7,6 +7,7 @@ import com.lwq.baoku.feature.vndb.api.CoverMemoryCache
 import com.lwq.baoku.feature.vndb.api.LabelTable
 import com.lwq.baoku.feature.vndb.api.ListBaseline
 import com.lwq.baoku.feature.vndb.api.UlistEntry
+import com.lwq.baoku.feature.vndb.api.UlistPatch
 import com.lwq.baoku.feature.vndb.api.VnDetail
 import com.lwq.baoku.feature.vndb.api.VnSummary
 import com.lwq.baoku.feature.vndb.api.VndbApiClient
@@ -17,6 +18,10 @@ import com.lwq.baoku.feature.vndb.auth.AccountSnapshot
 import com.lwq.baoku.feature.vndb.auth.VndbSessionStore
 import com.lwq.baoku.feature.vndb.auth.VndbTokenPersistence
 import com.lwq.baoku.feature.vndb.auth.VndbTokenStore
+import com.lwq.baoku.feature.vndb.domain.FavoriteDraft
+import com.lwq.baoku.feature.vndb.domain.PatchPlan
+import com.lwq.baoku.feature.vndb.domain.buildPatch
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -41,6 +46,14 @@ sealed interface MineLoad {
     ) : MineLoad
 }
 
+sealed interface WriteResult {
+    data class Committed(val baseline: ListBaseline) : WriteResult
+    data object NoChange : WriteResult
+    data class Unconfirmed(val error: VndbError) : WriteResult
+    data object WrittenUnverified : WriteResult
+    data object Busy : WriteResult
+}
+
 class VndbRepository internal constructor(
     private val remote: VndbRemote,
     private val tokenStore: VndbTokenPersistence,
@@ -62,6 +75,7 @@ class VndbRepository internal constructor(
     private var mineAttempt = 0L
     private var mineContinuation: MineContinuation? = null
     private val tokenCache = AtomicReference<String?>(null)
+    private val writeInFlight = AtomicBoolean(false)
 
     val session: StateFlow<AccountSession> = sessionStore.session
     private val _labels = MutableStateFlow<LabelTable?>(null)
@@ -384,6 +398,102 @@ class VndbRepository internal constructor(
                 _staleVnIds.value = _staleVnIds.value - vnId
                 VndbOutcome.Success(baseline)
             }
+        }
+    }
+
+    suspend fun patchAndReread(vnId: String, draft: FavoriteDraft): VndbOutcome<WriteResult> {
+        if (!VndbRoutes.isValidVnId(vnId)) return VndbOutcome.Failure(VndbError.InvalidInput)
+        val logged: AccountSession.LoggedIn
+        synchronized(stateLock) {
+            val current = loggedInLocked() ?: return VndbOutcome.Failure(VndbError.Unauthorized)
+            if (!current.account.access.canRead || !current.account.access.canWrite) {
+                return VndbOutcome.Failure(VndbError.Forbidden)
+            }
+            logged = current
+        }
+        val generation = logged.generation
+        if (!writeInFlight.compareAndSet(false, true)) return VndbOutcome.Success(WriteResult.Busy)
+        try {
+            val table = synchronized(stateLock) { _labels.value } ?: when (val loaded = loadLabels()) {
+                is VndbOutcome.Success -> loaded.value
+                VndbOutcome.Stale -> return VndbOutcome.Stale
+                is VndbOutcome.Failure -> return VndbOutcome.Failure(loaded.error)
+            }
+            val baseline = synchronized(stateLock) {
+                if (!isLoggedGenerationCurrentLocked(generation)) return VndbOutcome.Stale
+                if (!_baselines.value.containsKey(vnId)) return VndbOutcome.Failure(VndbError.InvalidInput)
+                _baselines.value[vnId]
+            }
+            val patch = when (val plan = buildPatch(baseline, draft, table)) {
+                PatchPlan.Invalid -> return VndbOutcome.Failure(VndbError.InvalidInput)
+                PatchPlan.NoChange -> return VndbOutcome.Success(WriteResult.NoChange)
+                is PatchPlan.Ready -> plan.patch
+            }
+            try {
+                remote.patchUlist(vnId, patch)
+            } catch (error: VndbError) {
+                return synchronized(stateLock) {
+                    if (!isLoggedGenerationCurrentLocked(generation)) {
+                        VndbOutcome.Stale
+                    } else {
+                        VndbOutcome.Failure(error)
+                    }
+                }
+            }
+            synchronized(stateLock) {
+                if (!isLoggedGenerationCurrentLocked(generation)) return VndbOutcome.Stale
+            }
+            val refreshed = try {
+                remote.baseline(logged.account.auth.id, vnId)
+            } catch (error: VndbError) {
+                return synchronized(stateLock) {
+                    if (!isLoggedGenerationCurrentLocked(generation)) {
+                        VndbOutcome.Stale
+                    } else {
+                        _staleVnIds.value = _staleVnIds.value + vnId
+                        VndbOutcome.Success(WriteResult.WrittenUnverified)
+                    }
+                }
+            }
+            return synchronized(stateLock) {
+                when {
+                    !isLoggedGenerationCurrentLocked(generation) -> VndbOutcome.Stale
+                    refreshed == null -> {
+                        _staleVnIds.value = _staleVnIds.value + vnId
+                        VndbOutcome.Success(WriteResult.WrittenUnverified)
+                    }
+                    else -> {
+                        _baselines.value = _baselines.value + (vnId to refreshed)
+                        _staleVnIds.value = _staleVnIds.value - vnId
+                        _writeVersion.value = _writeVersion.value + 1
+                        if (baseline == null) {
+                            _mineStale.value = true
+                        } else {
+                            _mine.value = _mine.value.map { entry ->
+                                if (entry.id == vnId) {
+                                    entry.copy(
+                                        vote = refreshed.vote,
+                                        labels = refreshed.labels,
+                                        lastmod = refreshed.lastmod,
+                                        voted = refreshed.voted,
+                                    )
+                                } else {
+                                    entry
+                                }
+                            }
+                        }
+                        VndbOutcome.Success(WriteResult.Committed(refreshed))
+                    }
+                }
+            }
+        } finally {
+            writeInFlight.set(false)
+        }
+    }
+
+    fun markBaselineStale(vnId: String) {
+        synchronized(stateLock) {
+            _staleVnIds.value = _staleVnIds.value + vnId
         }
     }
 
