@@ -63,11 +63,14 @@ class VndbMineViewModel(private val repository: VndbRepository) : ViewModel() {
     }
 
     fun retryFailedPage() {
+        // retryMine 会消费仓库的续页上下文；重入点击不得取消或覆盖正在进行的第一次重试。
+        if (state.loading) return
         val page = state.failedPage ?: return
+        val entries = state.entries
         loadJob?.cancel()
         state = state.copy(loading = true, error = null)
         loadJob = viewModelScope.launch {
-            state = when (val outcome = repository.retryMine(state.entries, page)) {
+            state = when (val outcome = repository.retryMine(entries, page)) {
                 is VndbOutcome.Success -> when (val load = outcome.value) {
                     is MineLoad.Complete -> MineUiState(entries = load.entries)
                     is MineLoad.Partial -> MineUiState(
