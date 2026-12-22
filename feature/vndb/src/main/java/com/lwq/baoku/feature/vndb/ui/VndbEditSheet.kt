@@ -14,6 +14,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.lwq.baoku.core.designsystem.components.LwqButton
@@ -112,15 +119,30 @@ fun VndbEditSheet(
                 if (table != null) {
                     statusOptions(table).forEach { option ->
                         val selected = draft.statusId == option.id
-                        LwqRadioRow(
-                            title = option.label,
-                            selected = selected,
-                            onClick = {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().then(
                                 if (enabled) {
-                                    onDraftChanged(draft.copy(statusId = if (selected) null else option.id))
-                                }
-                            },
-                        )
+                                    Modifier
+                                } else {
+                                    Modifier.clearAndSetSemantics {
+                                        contentDescription = option.label
+                                        role = Role.RadioButton
+                                        toggleableState = ToggleableState(selected)
+                                        disabled()
+                                    }
+                                },
+                            ),
+                        ) {
+                            LwqRadioRow(
+                                title = option.label,
+                                selected = selected,
+                                onClick = {
+                                    if (enabled) {
+                                        onDraftChanged(draft.copy(statusId = if (selected) null else option.id))
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(tokens.spacing.medium))
@@ -144,7 +166,18 @@ fun VndbEditSheet(
                                 Box(
                                     modifier = Modifier
                                         .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                                        .clickable(enabled = enabled) { toggle() },
+                                        .then(
+                                            if (enabled) {
+                                                Modifier.clickable { toggle() }
+                                            } else {
+                                                Modifier.clearAndSetSemantics {
+                                                    contentDescription = option.label
+                                                    role = Role.Checkbox
+                                                    toggleableState = ToggleableState(checked)
+                                                    disabled()
+                                                }
+                                            },
+                                        ),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     LwqCheck(checked = checked, onCheckedChange = { if (enabled) toggle() })
