@@ -52,6 +52,7 @@ class VndbMineViewModel(private val repository: VndbRepository) : ViewModel() {
     private var loadSequence = 0L
     private var loadedGeneration: Long? = null
     private var mutationReloadVersion: Long? = null
+    private var loadStartedVersion = 0L
     private var lastSeenWriteVersion = repository.writeVersion.value
     private var lastSeenMineStale = repository.mineStale.value
 
@@ -73,16 +74,21 @@ class VndbMineViewModel(private val repository: VndbRepository) : ViewModel() {
             repository.writeVersion.collect { version ->
                 val changed = version != lastSeenWriteVersion
                 lastSeenWriteVersion = version
-                if (changed && (repository.mineStale.value || state.failedPage != null)) {
+                if (changed && needsReloadForVersion(version)) {
                     // 让当前写回先完成 mineAttempt 与续读清理，再启动列表重载。
                     yield()
-                    if (repository.mineStale.value || state.failedPage != null) {
+                    if (needsReloadForVersion(version)) {
                         reloadForMutation(version)
                     }
                 }
             }
         }
     }
+
+    private fun needsReloadForVersion(version: Long): Boolean =
+        repository.mineStale.value ||
+            state.failedPage != null ||
+            (state.loading && loadStartedVersion < version)
 
     fun onSessionChanged(generation: Long?, canRead: Boolean) {
         if (generation == null || !canRead) {
@@ -124,6 +130,8 @@ class VndbMineViewModel(private val repository: VndbRepository) : ViewModel() {
     ) {
         loadJob?.cancel()
         val sequence = ++loadSequence
+        val startedVersion = repository.writeVersion.value
+        loadStartedVersion = startedVersion
         state = state.copy(
             loading = true,
             error = null,
@@ -132,6 +140,12 @@ class VndbMineViewModel(private val repository: VndbRepository) : ViewModel() {
         loadJob = viewModelScope.launch {
             val outcome = load()
             if (sequence != loadSequence) return@launch
+            if (outcome is VndbOutcome.Stale && repository.writeVersion.value != startedVersion) {
+                state = state.copy(loading = false)
+                // 加载期间版本已推进：本次 Stale 是发布作废了在途结果，按最新版本补发重载。
+                reloadForMutation(repository.writeVersion.value)
+                return@launch
+            }
             state = when (outcome) {
                 is VndbOutcome.Success -> when (val load = outcome.value) {
                     is MineLoad.Complete -> state.copy(

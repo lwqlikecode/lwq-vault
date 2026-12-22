@@ -336,6 +336,75 @@ class VndbWrittenUnverifiedMineConsistencyTest {
         assertEquals("初始载入、失效重载失败、恢复后的版本重载", 3, transport.pageCalls.get())
     }
 
+    @Test
+    fun readOnlyRecoveryInvalidatingInFlightRefreshMustReloadTheLatestMinePage() {
+        val transport = ScriptedTransport().apply {
+            rereadResponse = RereadResponse.FAIL
+            pageResponse = RICH_OLD_PAGE_JSON
+        }
+        val repository = readyRepository(transport)
+        val mine = startMine(repository)
+        awaitUntil("预载含 v17 与 v18 的 Mine") {
+            !mine.state.loading && mine.state.entries.map { it.id } == listOf(VN_ID, "v18")
+        }
+        assertEquals(70, mine.state.entries.first { it.id == "v18" }.vote)
+
+        val detail = startDetail(repository)
+        transport.pageResponse = RICH_PATCHED_PAGE_JSON
+        saveAndReachRefreshFailed(repository, detail, transport, OLD_BASELINE)
+
+        // ② WrittenUnverified 触发的自动重载成功，清掉 mineStale，但基线仍是 stale。
+        awaitUntil("未核实写回后的自动重载成功") {
+            !mine.state.loading &&
+                !repository.mineStale.value &&
+                mine.state.entries.firstOrNull { it.id == VN_ID }?.vote == 90
+        }
+        assertTrue("v17" in repository.staleVnIds.value)
+        assertEquals(0L, repository.writeVersion.value)
+        assertEquals(2, transport.pageCalls.get())
+        detail.dismissEdit()
+        assertEquals(EditState.Closed, detail.editState)
+
+        // ③ 用户 refresh() 正在拉取 v18=80；响应留在闸门后，稍后才落回 Stale。
+        val refreshGate = PageGate()
+        transport.pageGate = refreshGate
+        transport.pageResponse = RICH_REFRESHED_PAGE_JSON
+        mine.refresh()
+        assertTrue("用户 refresh 应真实进入在当前页请求", refreshGate.entered.await(5, TimeUnit.SECONDS))
+        assertTrue(mine.state.loading)
+        assertEquals(3, transport.pageCalls.get())
+
+        // ④ 只读恢复先发布：已有 v17 条目就地更新并推进版本，作废在途 refresh。
+        transport.rereadResponse = RereadResponse.REFRESHED
+        detail.loadPersonal()
+        awaitUntil("只读恢复发布新基线") {
+            !detail.loadingPersonal && repository.baselines.value[VN_ID] == REFRESHED_BASELINE
+        }
+        assertEquals(REFRESHED_BASELINE, repository.baselines.value[VN_ID])
+        assertFalse(VN_ID in repository.staleVnIds.value)
+        assertFalse("已有条目恢复保持 mineStale=false", repository.mineStale.value)
+        assertEquals(1L, repository.writeVersion.value)
+        assertEquals(90, repository.mine.value.first { it.id == VN_ID }.vote)
+        assertEquals("恢复前 v18 仍为旧值", 70, repository.mine.value.first { it.id == "v18" }.vote)
+
+        refreshGate.release.countDown()
+        awaitUntil("失效 refresh 与后续状态落稳") { !mine.state.loading }
+
+        assertEquals(
+            "在途 refresh 被只读恢复作废后必须补发最新重载，不能让 v18 静默停在旧值",
+            80,
+            mine.state.entries.first { it.id == "v18" }.vote,
+        )
+        assertEquals(90, mine.state.entries.first { it.id == VN_ID }.vote)
+        assertEquals(repository.mine.value, mine.state.entries)
+        assertNull(mine.state.error)
+        assertNull(mine.state.failedPage)
+        assertFalse(mine.state.stale)
+        assertEquals("只允许一次替代重载", 4, transport.pageCalls.get())
+        assertEquals(1, transport.patchCalls.get())
+        assertEquals(3, transport.baselineCalls.get())
+    }
+
     private companion object {
         const val BASE = "https://api.vndb.test/kana"
         const val OLD_TOKEN = "old-token"
@@ -372,5 +441,11 @@ class VndbWrittenUnverifiedMineConsistencyTest {
             """{"results":[{"id":"v1","vote":70,"labels":[{"id":1,"label":"Playing"}],"added":1,"lastmod":2,"voted":2,"vn":{"title":"哨兵作品"}}],"more":false}"""
         const val UPSERT_PAGE_JSON =
             """{"results":[{"id":"v17","vote":90,"labels":[{"id":2,"label":"Finished"},{"id":7,"label":"Voted"}],"added":5,"lastmod":10,"voted":11,"vn":{"title":"沙耶之歌"}},{"id":"v1","vote":70,"labels":[{"id":1,"label":"Playing"}],"added":1,"lastmod":2,"voted":2,"vn":{"title":"哨兵作品"}}],"more":false}"""
+        const val RICH_OLD_PAGE_JSON =
+            """{"results":[{"id":"v17","vote":85,"labels":[{"id":1,"label":"Playing"},{"id":7,"label":"Voted"}],"added":1,"lastmod":1,"voted":2,"vn":{"title":"沙耶之歌"}},{"id":"v18","vote":70,"labels":[{"id":1,"label":"Playing"}],"added":4,"lastmod":5,"voted":6,"vn":{"title":"第二部"}}],"more":false}"""
+        const val RICH_PATCHED_PAGE_JSON =
+            """{"results":[{"id":"v17","vote":90,"labels":[{"id":2,"label":"Finished"},{"id":7,"label":"Voted"}],"added":1,"lastmod":10,"voted":11,"vn":{"title":"沙耶之歌"}},{"id":"v18","vote":70,"labels":[{"id":1,"label":"Playing"}],"added":4,"lastmod":5,"voted":6,"vn":{"title":"第二部"}}],"more":false}"""
+        const val RICH_REFRESHED_PAGE_JSON =
+            """{"results":[{"id":"v17","vote":90,"labels":[{"id":2,"label":"Finished"},{"id":7,"label":"Voted"}],"added":1,"lastmod":10,"voted":11,"vn":{"title":"沙耶之歌"}},{"id":"v18","vote":80,"labels":[{"id":2,"label":"Finished"}],"added":4,"lastmod":50,"voted":51,"vn":{"title":"第二部"}}],"more":false}"""
     }
 }

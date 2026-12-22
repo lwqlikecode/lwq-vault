@@ -392,10 +392,16 @@ class VndbMineRepositoryStateTest {
         assertTrue(runBlocking { repo.loadBaseline("v1") } is VndbOutcome.Success)
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
+        var oldPageServed = false
         remote.pageHandler = {
-            entered.complete(Unit)
-            release.await()
-            UlistPage(listOf(entry("v1", vote = 70, labels = old.labels, voted = 2), entry("v2")), false)
+            if (!oldPageServed) {
+                oldPageServed = true
+                entered.complete(Unit)
+                release.await()
+                UlistPage(listOf(entry("v1", vote = 70, labels = old.labels, voted = 2), entry("v2")), false)
+            } else {
+                UlistPage(listOf(entry("v1", vote = 90, labels = refreshed.labels, voted = 4)), false)
+            }
         }
         vm.refresh()
         awaitUntil("old mine load to reach transport") { entered.isCompleted }
