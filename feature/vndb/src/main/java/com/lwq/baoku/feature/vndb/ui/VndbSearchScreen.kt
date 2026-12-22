@@ -144,7 +144,7 @@ fun VndbSearchScreen(repository: VndbRepository, onBack: () -> Unit, onOpenDetai
         }
         Spacer(Modifier.height(tokens.spacing.medium))
         when {
-            !state.loading && state.error == null && state.results == null -> {
+            state.query.isBlank() && state.results == null -> {
                 LwqText("输入关键词搜索", color = tokens.colors.textSecondary)
             }
             state.loading -> LwqText("加载中…", color = tokens.colors.textSecondary)

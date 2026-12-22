@@ -14,6 +14,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 
 class VndbSearchLogicTest {
     private fun vn(id: String) = VnSummary(id, id, null, null, null, null, null)
@@ -108,5 +111,39 @@ class VndbSearchLogicTest {
         assertNull(controller.state.value.results)
         assertNull(controller.state.value.error)
         assertEquals("abc", controller.state.value.query)
+    }
+
+    @Test
+    fun lateOldStaleResponseCannotOverwriteNewQueryResult() = runBlocking {
+        val oldStarted = CompletableDeferred<Unit>()
+        var oldReply: Continuation<VndbOutcome<List<VnSummary>>>? = null
+        var oldReturned = false
+        val controller = SearchController(this, debounceMs = 20, search = { query ->
+            if (query == "old") {
+                // suspendCoroutine 忽略请求取消，让旧查询真的在新结果落地后才返回。
+                val reply: VndbOutcome<List<VnSummary>> = suspendCoroutine { continuation ->
+                    oldReply = continuation
+                    oldStarted.complete(Unit)
+                }
+                oldReturned = true
+                reply
+            } else {
+                VndbOutcome.Success(listOf(vn("v2")))
+            }
+        })
+        controller.onQueryChange("old")
+        withTimeout(5_000) { oldStarted.await() }
+        controller.onQueryChange("new")
+        awaitState(controller, "new query to publish v2") { it.results?.map(VnSummary::id) == listOf("v2") }
+        val settled = SearchUiState(query = "new", loading = false, results = listOf(vn("v2")), error = null)
+        assertEquals(settled, controller.state.value)
+
+        oldReply!!.resume(VndbOutcome.Stale)
+        delay(50)
+        assertTrue("old request must have returned Stale late", oldReturned)
+        assertEquals(settled, controller.state.value)
+        assertEquals(listOf("v2"), controller.state.value.results!!.map { it.id })
+        assertFalse(controller.state.value.loading)
+        assertNull(controller.state.value.error)
     }
 }
