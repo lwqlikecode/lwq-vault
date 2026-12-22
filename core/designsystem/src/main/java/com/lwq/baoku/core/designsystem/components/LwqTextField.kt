@@ -118,11 +118,7 @@ fun LwqTextField(
                 cursorBrush = SolidColor(tokens.colors.primary),
                 interactionSource = interaction,
                 keyboardOptions = KeyboardOptions(imeAction = imeAction, keyboardType = keyboardType),
-                keyboardActions = KeyboardActions(
-                    onDone = { onImeAction?.invoke() },
-                    onGo = { onImeAction?.invoke() },
-                    onSend = { onImeAction?.invoke() },
-                ),
+                keyboardActions = lwqTextFieldKeyboardActions(onImeAction),
                 decorationBox = { inner ->
                     if (value.isEmpty() && placeholder.isNotEmpty()) {
                         LwqText(placeholder, color = tokens.colors.textSecondary.copy(alpha = 0.7f))
@@ -133,6 +129,13 @@ fun LwqTextField(
         }
     }
 }
+
+internal fun lwqTextFieldKeyboardActions(onImeAction: (() -> Unit)?): KeyboardActions = KeyboardActions(
+    onDone = { onImeAction?.invoke() },
+    onGo = { onImeAction?.invoke() },
+    onSend = { onImeAction?.invoke() },
+    onSearch = { onImeAction?.invoke() },
+)
 
 /**
  * Search field: a pill with a magnifier and a clear button. Kept separate from

@@ -52,6 +52,29 @@ class VndbSearchLogicTest {
     }
 
     @Test
+    fun nonBlankQueryIsLoadingBeforeDebounceExpires() = runBlocking {
+        var calls = 0
+        val controller = SearchController(this, debounceMs = 1_000, search = {
+            calls += 1
+            VndbOutcome.Success(emptyList())
+        })
+        controller.onQueryChange("  abc  ")
+        assertTrue(controller.state.value.loading)
+        assertNull(controller.state.value.results)
+        assertNull(controller.state.value.error)
+        assertEquals("  abc  ", controller.state.value.query)
+        delay(50)
+        assertEquals(0, calls)
+        assertTrue(controller.state.value.loading)
+
+        controller.onQueryChange("   ")
+        assertFalse(controller.state.value.loading)
+        assertNull(controller.state.value.results)
+        assertEquals("   ", controller.state.value.query)
+        controller.clear()
+    }
+
+    @Test
     fun debounceCollapsesRapidTypingAndRetryRepeatsCurrentQuery() = runBlocking {
         val queries = mutableListOf<String>()
         var fail = true
@@ -100,17 +123,30 @@ class VndbSearchLogicTest {
     fun staleCurrentRequestLeavesLoadingInsteadOfHanging() = runBlocking {
         val stale: VndbOutcome<List<VnSummary>> = VndbOutcome.Stale
         val searched = CompletableDeferred<Unit>()
+        var calls = 0
         val controller = SearchController(this, debounceMs = 20, search = {
-            searched.complete(Unit)
-            stale
+            calls += 1
+            if (calls == 1) {
+                searched.complete(Unit)
+                stale
+            } else {
+                VndbOutcome.Success(listOf(vn("v17")))
+            }
         })
         controller.onQueryChange("abc")
         withTimeout(5_000) { searched.await() }
         awaitState(controller, "current stale request to leave loading") { !it.loading }
         assertFalse(controller.state.value.loading)
         assertNull(controller.state.value.results)
-        assertNull(controller.state.value.error)
+        assertEquals("结果已过期，请重试", controller.state.value.error)
         assertEquals("abc", controller.state.value.query)
+
+        controller.retry()
+        awaitState(controller, "retry after stale to publish v17") { it.results?.map(VnSummary::id) == listOf("v17") }
+        assertEquals(2, calls)
+        assertEquals("abc", controller.state.value.query)
+        assertFalse(controller.state.value.loading)
+        assertNull(controller.state.value.error)
     }
 
     @Test

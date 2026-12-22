@@ -62,7 +62,8 @@ class SearchController(
         request?.cancel()
         val current = ++sequence
         val query = raw.trim()
-        _state.value = SearchUiState(query = raw)
+        // 非空查询从进入防抖起就是加载态，避免 300ms 防抖窗口落入“三空”空白页。
+        _state.value = SearchUiState(query = raw, loading = query.isNotEmpty())
         if (query.isEmpty()) return
         timer = scope.launch {
             delay(debounceMs)
@@ -97,8 +98,8 @@ class SearchController(
                     _state.update { it.copy(loading = false, results = null, error = outcome.error.userMessage()) }
                 }
                 VndbOutcome.Stale -> if (current == sequence) {
-                    // 当前请求被判过期时 start 已清空结果，这里只收尾加载态，避免永久 loading。
-                    _state.update { it.copy(loading = false) }
+                    // 当前请求被判过期时给可重试错误；旧代际仍由 current == sequence 挡在外面。
+                    _state.update { it.copy(loading = false, results = null, error = "结果已过期，请重试") }
                 }
             }
         }
