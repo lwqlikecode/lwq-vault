@@ -17,12 +17,13 @@ import com.lwq.baoku.feature.vndb.auth.AccountSnapshot
 import com.lwq.baoku.feature.vndb.auth.VndbSessionStore
 import com.lwq.baoku.feature.vndb.auth.VndbTokenPersistence
 import com.lwq.baoku.feature.vndb.auth.VndbTokenStore
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 sealed interface VndbOutcome<out T> {
@@ -46,8 +47,22 @@ class VndbRepository internal constructor(
     private val sessionStore: VndbSessionStore = VndbSessionStore(),
     private val coverLoader: CoverLoader = CoverLoader.production(),
 ) {
+    private data class MineContinuation(
+        val generation: Long,
+        val entries: List<UlistEntry>,
+        val failedPage: Int,
+    )
+
+    // stateLock guards every check+commit of account state; storageMutex serializes disk writes and clears.
+    private val stateLock = Any()
+    private val storageMutex = Mutex()
+    private val initMutex = Mutex()
+    private var initializeCompleted = false
+    private var epoch = 0L
+    private var mineAttempt = 0L
+    private var mineContinuation: MineContinuation? = null
     private val tokenCache = AtomicReference<String?>(null)
-    private val initialized = AtomicBoolean(false)
+
     val session: StateFlow<AccountSession> = sessionStore.session
     private val _labels = MutableStateFlow<LabelTable?>(null)
     val labels: StateFlow<LabelTable?> = _labels
@@ -68,71 +83,128 @@ class VndbRepository internal constructor(
     internal fun currentTokenForTest(): String? = tokenCache.get()
 
     suspend fun initialize() {
-        if (!initialized.compareAndSet(false, true)) return
+        initMutex.withLock {
+            if (initializeCompleted) return
+            runInitialize()
+            initializeCompleted = true
+        }
+    }
+
+    private suspend fun runInitialize() {
+        val startEpoch = synchronized(stateLock) { epoch }
         val stored = withContext(Dispatchers.IO) { tokenStore.read() }
-        _hasStoredToken.value = stored != null
-        tokenCache.set(stored)
-        if (stored == null) return
-        try {
-            val info = remote.authInfo(stored)
-            if (tokenCache.get() == stored) {
+        val token = synchronized(stateLock) {
+            if (epoch != startEpoch) return
+            _hasStoredToken.value = stored != null
+            tokenCache.set(stored)
+            stored
+        } ?: return
+        val info = try {
+            remote.authInfo(token)
+        } catch (_: VndbError) {
+            // 无效或暂时不可达的 token 保留在独立存储中，账号页可重新验证或显式清除。
+            return
+        }
+        synchronized(stateLock) {
+            if (epoch == startEpoch && tokenCache.get() == token) {
                 sessionStore.establish(info)
                 _hasStoredToken.value = true
             }
-        } catch (_: VndbError) {
-            // 无效或暂时不可达的 token 保留在独立存储中，账号页可重新验证或显式清除。
         }
     }
 
     suspend fun verifyAndSave(token: String): VndbOutcome<AccountSnapshot> {
+        val startEpoch = synchronized(stateLock) { epoch }
         val info = try {
             remote.authInfo(token)
         } catch (error: VndbError) {
             return VndbOutcome.Failure(error)
         }
-        val written = withContext(Dispatchers.IO) { tokenStore.write(token) }
-        if (!written) return VndbOutcome.Failure(VndbError.StorageFailure)
-        tokenCache.set(token)
-        _hasStoredToken.value = true
-        val account = sessionStore.establish(info)
-        clearPersonalCaches()
-        return VndbOutcome.Success(account)
+        // Once the write starts, cancellation must not leave a new token on disk with old in-memory state.
+        return withContext(NonCancellable) {
+            withContext(Dispatchers.IO) {
+                storageMutex.withLock {
+                    val result: VndbOutcome<AccountSnapshot> =
+                        if (synchronized(stateLock) { epoch != startEpoch }) {
+                            VndbOutcome.Stale
+                        } else {
+                            val written = tokenStore.write(token)
+                            if (!written) {
+                                VndbOutcome.Failure(VndbError.StorageFailure)
+                            } else {
+                                synchronized(stateLock) {
+                                    if (epoch != startEpoch) {
+                                        VndbOutcome.Stale
+                                    } else {
+                                        epoch += 1
+                                        tokenCache.set(token)
+                                        _hasStoredToken.value = true
+                                        val account = sessionStore.establish(info)
+                                        clearPersonalCachesLocked()
+                                        VndbOutcome.Success(account)
+                                    }
+                                }
+                            }
+                        }
+                    result
+                }
+            }
+        }
     }
 
     suspend fun clearAccount(): Boolean {
-        tokenCache.set(null)
-        val removed = withContext(Dispatchers.IO) { tokenStore.clear() }
-        _hasStoredToken.value = false
-        sessionStore.clear()
-        clearPersonalCaches()
-        return removed
+        // Memory is cleared before the first suspension; a cancelled caller still finishes the disk clear.
+        synchronized(stateLock) {
+            epoch += 1
+            tokenCache.set(null)
+            _hasStoredToken.value = false
+            sessionStore.clear()
+            clearPersonalCachesLocked()
+        }
+        return withContext(NonCancellable) {
+            withContext(Dispatchers.IO) {
+                storageMutex.withLock { tokenStore.clear() }
+            }
+        }
     }
 
-    private fun clearPersonalCaches() {
+    private fun clearPersonalCachesLocked() {
         _labels.value = null
         _mine.value = emptyList()
         _mineStale.value = false
         _baselines.value = emptyMap()
         _staleVnIds.value = emptySet()
+        mineContinuation = null
+        mineAttempt += 1
     }
 
-    private fun loggedIn(): AccountSession.LoggedIn? =
+    private fun loggedInLocked(): AccountSession.LoggedIn? =
         sessionStore.session.value as? AccountSession.LoggedIn
 
+    private fun isLoggedGenerationCurrentLocked(generation: Long): Boolean =
+        loggedInLocked()?.generation == generation
+
+    private fun isMineAttemptCurrentLocked(generation: Long, attempt: Long): Boolean =
+        mineAttempt == attempt && isLoggedGenerationCurrentLocked(generation)
+
     private suspend fun <T> publicCall(block: suspend () -> T): VndbOutcome<T> {
-        val generation = sessionStore.currentGeneration()
+        val generation = synchronized(stateLock) { sessionStore.currentGeneration() }
         return try {
             val value = block()
-            if (generation != sessionStore.currentGeneration()) {
-                VndbOutcome.Stale
-            } else {
-                VndbOutcome.Success(value)
+            synchronized(stateLock) {
+                if (sessionStore.currentGeneration() != generation) {
+                    VndbOutcome.Stale
+                } else {
+                    VndbOutcome.Success(value)
+                }
             }
         } catch (error: VndbError) {
-            if (generation != sessionStore.currentGeneration()) {
-                VndbOutcome.Stale
-            } else {
-                VndbOutcome.Failure(error)
+            synchronized(stateLock) {
+                if (sessionStore.currentGeneration() != generation) {
+                    VndbOutcome.Stale
+                } else {
+                    VndbOutcome.Failure(error)
+                }
             }
         }
     }
@@ -149,80 +221,154 @@ class VndbRepository internal constructor(
     }
 
     suspend fun loadLabels(force: Boolean = false): VndbOutcome<LabelTable> {
-        val logged = loggedIn() ?: return VndbOutcome.Failure(VndbError.Unauthorized)
-        if (!logged.account.access.canRead) return VndbOutcome.Failure(VndbError.Forbidden)
-        if (!force) _labels.value?.let { return VndbOutcome.Success(it) }
-        val generation = sessionStore.currentGeneration()
-        return try {
-            val table = remote.labels()
-            if (generation != sessionStore.currentGeneration()) {
+        lateinit var logged: AccountSession.LoggedIn
+        synchronized(stateLock) {
+            val current = loggedInLocked() ?: return VndbOutcome.Failure(VndbError.Unauthorized)
+            if (!current.account.access.canRead) return VndbOutcome.Failure(VndbError.Forbidden)
+            if (!force) _labels.value?.let { return VndbOutcome.Success(it) }
+            logged = current
+        }
+        val generation = logged.generation
+        val table = try {
+            remote.labels()
+        } catch (error: VndbError) {
+            return synchronized(stateLock) {
+                if (!isLoggedGenerationCurrentLocked(generation)) {
+                    VndbOutcome.Stale
+                } else {
+                    VndbOutcome.Failure(error)
+                }
+            }
+        }
+        return synchronized(stateLock) {
+            if (!isLoggedGenerationCurrentLocked(generation)) {
                 VndbOutcome.Stale
             } else {
                 _labels.value = table
                 VndbOutcome.Success(table)
             }
-        } catch (error: VndbError) {
-            if (generation != sessionStore.currentGeneration()) {
-                VndbOutcome.Stale
-            } else {
-                VndbOutcome.Failure(error)
-            }
         }
     }
 
-    suspend fun loadMine(): VndbOutcome<MineLoad> =
-        loadMineFrom(startPage = 1, initial = emptyList())
+    suspend fun loadMine(): VndbOutcome<MineLoad> {
+        lateinit var logged: AccountSession.LoggedIn
+        var generation = 0L
+        var attempt = 0L
+        synchronized(stateLock) {
+            val current = loggedInLocked() ?: return VndbOutcome.Failure(VndbError.Unauthorized)
+            if (!current.account.access.canRead) return VndbOutcome.Failure(VndbError.Forbidden)
+            mineAttempt += 1
+            attempt = mineAttempt
+            mineContinuation = null
+            logged = current
+            generation = current.generation
+        }
+        return loadMineFrom(logged, generation, attempt, 1, emptyList(), isRetry = false)
+    }
 
-    suspend fun retryMine(entries: List<UlistEntry>, failedPage: Int): VndbOutcome<MineLoad> =
-        loadMineFrom(startPage = failedPage, initial = entries)
+    suspend fun retryMine(entries: List<UlistEntry>, failedPage: Int): VndbOutcome<MineLoad> {
+        if (failedPage < 2) return VndbOutcome.Failure(VndbError.InvalidInput)
+        lateinit var logged: AccountSession.LoggedIn
+        var generation = 0L
+        var attempt = 0L
+        var acceptedEntries: List<UlistEntry> = emptyList()
+        synchronized(stateLock) {
+            val current = loggedInLocked() ?: return VndbOutcome.Failure(VndbError.InvalidInput)
+            val pending = mineContinuation
+            if (pending == null ||
+                pending.generation != current.generation ||
+                pending.failedPage != failedPage ||
+                pending.entries != entries
+            ) {
+                return VndbOutcome.Failure(VndbError.InvalidInput)
+            }
+            if (!current.account.access.canRead) return VndbOutcome.Failure(VndbError.Forbidden)
+            mineAttempt += 1
+            attempt = mineAttempt
+            mineContinuation = null
+            logged = current
+            generation = current.generation
+            acceptedEntries = pending.entries
+        }
+        return loadMineFrom(
+            logged = logged,
+            generation = generation,
+            attempt = attempt,
+            startPage = failedPage,
+            initial = acceptedEntries,
+            isRetry = true,
+        )
+    }
 
-    private suspend fun loadMineFrom(startPage: Int, initial: List<UlistEntry>): VndbOutcome<MineLoad> {
-        val logged = loggedIn() ?: return VndbOutcome.Failure(VndbError.Unauthorized)
-        if (!logged.account.access.canRead) return VndbOutcome.Failure(VndbError.Forbidden)
-        val generation = sessionStore.currentGeneration()
+    private suspend fun loadMineFrom(
+        logged: AccountSession.LoggedIn,
+        generation: Long,
+        attempt: Long,
+        startPage: Int,
+        initial: List<UlistEntry>,
+        isRetry: Boolean,
+    ): VndbOutcome<MineLoad> {
         val merged = LinkedHashMap<String, UlistEntry>()
         initial.forEach { merged[it.id] = it }
         var page = startPage
         while (true) {
+            synchronized(stateLock) {
+                if (!isMineAttemptCurrentLocked(generation, attempt)) return VndbOutcome.Stale
+            }
             val result = try {
                 remote.ulistPage(logged.account.auth.id, page)
             } catch (error: VndbError) {
-                if (generation != sessionStore.currentGeneration()) return VndbOutcome.Stale
-                if (page == startPage && initial.isEmpty()) return VndbOutcome.Failure(error)
-                val partial = merged.values.toList()
-                _mine.value = partial
-                return VndbOutcome.Success(MineLoad.Partial(partial, page, error))
+                synchronized(stateLock) {
+                    if (!isMineAttemptCurrentLocked(generation, attempt)) return VndbOutcome.Stale
+                    if (!isRetry && page == startPage) return VndbOutcome.Failure(error)
+                    val partial = merged.values.toList()
+                    _mine.value = partial
+                    mineContinuation = MineContinuation(generation, partial.toList(), page)
+                    return VndbOutcome.Success(MineLoad.Partial(partial, page, error))
+                }
             }
-            if (generation != sessionStore.currentGeneration()) return VndbOutcome.Stale
-            result.entries.forEach { merged[it.id] = it }
-            if (!result.more) break
+            synchronized(stateLock) {
+                if (!isMineAttemptCurrentLocked(generation, attempt)) return VndbOutcome.Stale
+                result.entries.forEach { merged[it.id] = it }
+                if (!result.more) {
+                    val complete = merged.values.toList()
+                    _mine.value = complete
+                    _mineStale.value = false
+                    mineContinuation = null
+                    return VndbOutcome.Success(MineLoad.Complete(complete))
+                }
+            }
             page += 1
         }
-        val complete = merged.values.toList()
-        _mine.value = complete
-        _mineStale.value = false
-        return VndbOutcome.Success(MineLoad.Complete(complete))
     }
 
     suspend fun loadBaseline(vnId: String): VndbOutcome<ListBaseline?> {
         if (!VndbRoutes.isValidVnId(vnId)) return VndbOutcome.Failure(VndbError.InvalidInput)
-        val logged = loggedIn() ?: return VndbOutcome.Failure(VndbError.Unauthorized)
-        if (!logged.account.access.canRead) return VndbOutcome.Failure(VndbError.Forbidden)
-        val generation = sessionStore.currentGeneration()
-        return try {
-            val baseline = remote.baseline(logged.account.auth.id, vnId)
-            if (generation != sessionStore.currentGeneration()) {
-                VndbOutcome.Stale
-            } else {
-                _baselines.update { it + (vnId to baseline) }
-                _staleVnIds.update { it - vnId }
-                VndbOutcome.Success(baseline)
-            }
+        lateinit var logged: AccountSession.LoggedIn
+        synchronized(stateLock) {
+            val current = loggedInLocked() ?: return VndbOutcome.Failure(VndbError.Unauthorized)
+            if (!current.account.access.canRead) return VndbOutcome.Failure(VndbError.Forbidden)
+            logged = current
+        }
+        val generation = logged.generation
+        val baseline = try {
+            remote.baseline(logged.account.auth.id, vnId)
         } catch (error: VndbError) {
-            if (generation != sessionStore.currentGeneration()) {
+            return synchronized(stateLock) {
+                if (!isLoggedGenerationCurrentLocked(generation)) {
+                    VndbOutcome.Stale
+                } else {
+                    VndbOutcome.Failure(error)
+                }
+            }
+        }
+        return synchronized(stateLock) {
+            if (!isLoggedGenerationCurrentLocked(generation)) {
                 VndbOutcome.Stale
             } else {
-                VndbOutcome.Failure(error)
+                _baselines.value = _baselines.value + (vnId to baseline)
+                _staleVnIds.value = _staleVnIds.value - vnId
+                VndbOutcome.Success(baseline)
             }
         }
     }
