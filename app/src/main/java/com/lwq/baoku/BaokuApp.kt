@@ -66,6 +66,7 @@ import com.lwq.baoku.feature.corpus.CorpusTool
 import com.lwq.baoku.feature.settings.SettingsFeature
 import com.lwq.baoku.feature.tasks.TasksFeature
 import com.lwq.baoku.feature.toolbox.ToolboxFeature
+import com.lwq.baoku.feature.vndb.VndbTool
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -85,6 +86,7 @@ import kotlinx.coroutines.withContext
 private val toolEntries: List<ToolEntry> = listOf(
     CalendarTool(),
     CorpusTool(),
+    VndbTool(),
 )
 
 /**

@@ -45,6 +45,7 @@ dependencies {
     implementation(project(":feature:corpus"))
     implementation(project(":feature:toolbox"))
     implementation(project(":feature:settings"))
+    implementation(project(":feature:vndb"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
