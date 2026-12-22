@@ -13,7 +13,7 @@
 
 **产物**
 
-- `feature/vndb/` 的 api、auth、domain、data、ui 与 `VndbTool.kt`；仅改 `settings.gradle.kts`、`app/build.gradle.kts`、`BaokuApp.kt` 三处装配。
+- `feature/vndb/` 的 api、auth、domain、data、ui 与 `VndbTool.kt`；装配仅改 `settings.gradle.kts`、`app/build.gradle.kts`、`BaokuApp.kt` 三处。另有 Task10 已获用户明确授权的共享 `core/designsystem` 改动：`LwqTextField.kt` 的 `onSearch` 映射修复，以及 `LwqTextFieldKeyboardActionsTest.kt` 的三个测试。
 - 本地 `HttpServer` 合约测试、Robolectric 严格 JSON/TokenStore 测试、领域纯函数与仓库读写状态测试；不访问真实 VNDB 写接口。
 
 **怎么验的**
