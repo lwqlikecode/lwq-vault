@@ -391,7 +391,7 @@ class VndbRepositoryPatchTransportTest {
         assertEquals(85, repo.mine.value.single().vote)
         assertEquals(1L, repo.mine.value.single().lastmod)
         assertEquals(2L, repo.mine.value.single().voted)
-        assertFalse(repo.mineStale.value)
+        assertTrue("取消不得漏掉未核实写回的 Mine 失效", repo.mineStale.value)
         assertTrue(repo.session.value is AccountSession.LoggedIn)
     }
 

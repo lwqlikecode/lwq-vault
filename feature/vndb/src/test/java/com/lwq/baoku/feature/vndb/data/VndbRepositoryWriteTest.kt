@@ -178,7 +178,7 @@ class VndbRepositoryWriteTest {
         assertEquals(85, repo.baselines.value["v17"]!!.vote)
         assertEquals(listOf(1, 7), repo.mine.value.single().labels.map { it.id })
         assertEquals(85, repo.mine.value.single().vote)
-        assertFalse(repo.mineStale.value)
+        assertTrue("已写入未核实必须使预载 Mine 失效", repo.mineStale.value)
 
         remote.baselineError = null
         remote.baselineValue = ListBaseline("v17", 85, listOf(ListLabel(2, "Finished")), 20, 21)
@@ -379,7 +379,7 @@ class VndbRepositoryWriteTest {
         assertEquals(10L, repo.mine.value.single().lastmod)
         assertEquals(11L, repo.mine.value.single().voted)
         assertEquals(1L, repo.writeVersion.value)
-        assertFalse(repo.mineStale.value)
+        assertTrue("未核实写回不得清掉 Mine 失效标记", repo.mineStale.value)
         assertEquals(2, remote.patchCalls)
         assertEquals(5, remote.baselineCalls)
     }
@@ -407,7 +407,7 @@ class VndbRepositoryWriteTest {
         assertEquals(2, remote.baselineCalls)
         assertEquals(listOf(1, 7), repo.mine.value.single().labels.map { it.id })
         assertEquals(85, repo.mine.value.single().vote)
-        assertFalse(repo.mineStale.value)
+        assertTrue("取消不得漏掉未核实写回的 Mine 失效", repo.mineStale.value)
         assertTrue(repo.session.value is AccountSession.LoggedIn)
     }
 

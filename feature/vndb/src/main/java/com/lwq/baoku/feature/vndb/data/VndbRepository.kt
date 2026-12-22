@@ -235,6 +235,47 @@ class VndbRepository internal constructor(
         baselineRevisions[vnId] = baselineRevisionLocked(vnId) + 1
     }
 
+    private fun markWrittenUnverifiedLocked(vnId: String) {
+        bumpBaselineRevisionLocked(vnId)
+        mineAttempt += 1
+        mineContinuation = null
+        _staleVnIds.value = _staleVnIds.value + vnId
+        // 204 已改变服务端列表；旧 mine 不得继续冒充已核实快照。
+        _mineStale.value = true
+    }
+
+    private fun publishBaselineLocked(
+        vnId: String,
+        baseline: ListBaseline?,
+        wasInList: Boolean,
+        reconcileMine: Boolean,
+    ) {
+        bumpBaselineRevisionLocked(vnId)
+        _baselines.value = _baselines.value + (vnId to baseline)
+        _staleVnIds.value = _staleVnIds.value - vnId
+        if (!reconcileMine) return
+        mineAttempt += 1
+        mineContinuation = null
+        if (baseline != null && wasInList) {
+            _mine.value = _mine.value.map { entry ->
+                if (entry.id == vnId) {
+                    entry.copy(
+                        vote = baseline.vote,
+                        labels = baseline.labels,
+                        lastmod = baseline.lastmod,
+                        voted = baseline.voted,
+                    )
+                } else {
+                    entry
+                }
+            }
+            _writeVersion.value = _writeVersion.value + 1
+        } else {
+            _writeVersion.value = _writeVersion.value + 1
+            _mineStale.value = true
+        }
+    }
+
     private suspend fun <T> publicCall(block: suspend () -> T): VndbOutcome<T> {
         return try {
             // 公开接口不携带 token，也不受账号代际影响；旧查询覆盖由调用方本地序号与取消负责。
@@ -437,10 +478,10 @@ class VndbRepository internal constructor(
             if (!isLoggedGenerationCurrentLocked(generation) || baselineRevisionLocked(vnId) != revision) {
                 VndbOutcome.Stale
             } else {
-                // 发布即推进 revision：更早发起、更晚返回的 load/confirmReread 结果不得覆盖本次发布。
-                bumpBaselineRevisionLocked(vnId)
-                _baselines.value = _baselines.value + (vnId to baseline)
-                _staleVnIds.value = _staleVnIds.value - vnId
+                val wasStale = vnId in _staleVnIds.value
+                val wasInList = _baselines.value[vnId] != null
+                // 写后只读恢复与 confirmReread 共用原子发布，旧 load/confirm 由 revision 栅栏作废。
+                publishBaselineLocked(vnId, baseline, wasInList, reconcileMine = wasStale)
                 VndbOutcome.Success(baseline)
             }
         }
@@ -502,8 +543,7 @@ class VndbRepository internal constructor(
                         if (!isLoggedGenerationCurrentLocked(generation)) {
                             VndbOutcome.Stale
                         } else {
-                            bumpBaselineRevisionLocked(vnId)
-                            _staleVnIds.value = _staleVnIds.value + vnId
+                            markWrittenUnverifiedLocked(vnId)
                             VndbOutcome.Success(WriteResult.WrittenUnverified)
                         }
                     }
@@ -512,34 +552,12 @@ class VndbRepository internal constructor(
                     when {
                         !isLoggedGenerationCurrentLocked(generation) -> VndbOutcome.Stale
                         refreshed == null -> {
-                            bumpBaselineRevisionLocked(vnId)
-                            _staleVnIds.value = _staleVnIds.value + vnId
+                            markWrittenUnverifiedLocked(vnId)
                             VndbOutcome.Success(WriteResult.WrittenUnverified)
                         }
                         else -> {
-                            bumpBaselineRevisionLocked(vnId)
-                            _baselines.value = _baselines.value + (vnId to refreshed)
-                            _staleVnIds.value = _staleVnIds.value - vnId
-                            _writeVersion.value = _writeVersion.value + 1
                             // 已提交的写回优先于任何写前发起的列表加载或续读。
-                            mineAttempt += 1
-                            mineContinuation = null
-                            if (baseline == null) {
-                                _mineStale.value = true
-                            } else {
-                                _mine.value = _mine.value.map { entry ->
-                                    if (entry.id == vnId) {
-                                        entry.copy(
-                                            vote = refreshed.vote,
-                                            labels = refreshed.labels,
-                                            lastmod = refreshed.lastmod,
-                                            voted = refreshed.voted,
-                                        )
-                                    } else {
-                                        entry
-                                    }
-                                }
-                            }
+                            publishBaselineLocked(vnId, refreshed, baseline != null, reconcileMine = true)
                             VndbOutcome.Success(WriteResult.Committed(refreshed))
                         }
                     }
@@ -595,29 +613,7 @@ class VndbRepository internal constructor(
                     else -> {
                         val wasInList = _baselines.value[vnId] != null
                         // 同一把 stateLock 内原子完成 fence 与全部发布，避免部分提交被并发读取观察到。
-                        bumpBaselineRevisionLocked(vnId)
-                        _baselines.value = _baselines.value + (vnId to refreshed)
-                        _staleVnIds.value = _staleVnIds.value - vnId
-                        _writeVersion.value = _writeVersion.value + 1
-                        // 只重读结果与已提交写回同等优先：作废此前发起的列表加载与续读。
-                        mineAttempt += 1
-                        mineContinuation = null
-                        if (wasInList) {
-                            _mine.value = _mine.value.map { entry ->
-                                if (entry.id == vnId) {
-                                    entry.copy(
-                                        vote = refreshed.vote,
-                                        labels = refreshed.labels,
-                                        lastmod = refreshed.lastmod,
-                                        voted = refreshed.voted,
-                                    )
-                                } else {
-                                    entry
-                                }
-                            }
-                        } else {
-                            _mineStale.value = true
-                        }
+                        publishBaselineLocked(vnId, refreshed, wasInList, reconcileMine = true)
                         VndbOutcome.Success(refreshed)
                     }
                 }

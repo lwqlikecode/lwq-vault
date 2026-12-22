@@ -783,6 +783,6 @@ class VndbDetailViewModelTest {
         assertEquals(2, remote.patchCalls.size)
         assertEquals(refreshed, repo.baselines.value["v17"])
         assertTrue(repo.staleVnIds.value.isEmpty())
-        assertEquals(1L, repo.writeVersion.value)
+        assertEquals("只读恢复一次、再次提交一次", 2L, repo.writeVersion.value)
     }
 }
