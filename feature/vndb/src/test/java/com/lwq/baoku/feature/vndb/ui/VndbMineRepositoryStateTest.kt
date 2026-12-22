@@ -273,6 +273,75 @@ class VndbMineRepositoryStateTest {
     }
 
     @Test
+    fun confirmedExistingWriteReloadsPartialMineThroughFailedPage() {
+        val remote = MutableRemote()
+        val existing = entry("v1")
+        val old = ListBaseline("v1", 70, existing.labels, 1, 2)
+        val refreshed = ListBaseline(
+            "v1",
+            90,
+            listOf(ListLabel(2, "Finished"), ListLabel(7, "Voted")),
+            3,
+            4,
+        )
+        val missingPage = entry("v2", vote = 80, labels = emptyList())
+        val failure = VndbError.HttpFailure(503)
+        remote.baselines = mapOf("v1" to old)
+        remote.pageHandler = { page ->
+            when (page) {
+                1 -> UlistPage(listOf(existing), true)
+                2 -> throw failure
+                else -> error("unexpected page $page")
+            }
+        }
+        val repo = loggedIn(remote)
+        val vm = VndbMineViewModel(repo)
+        vm.refresh()
+        awaitUntil("partial mine at failed page 2") {
+            !vm.state.loading &&
+                vm.state.failedPage == 2 &&
+                vm.state.entries.map { it.id } == listOf("v1")
+        }
+        assertEquals(failure.userMessage(), vm.state.error)
+        assertTrue(runBlocking { repo.loadBaseline("v1") } is VndbOutcome.Success)
+        remote.patchHandler = { vnId, _ ->
+            if (vnId == "v1") remote.baselines = mapOf("v1" to refreshed)
+        }
+        val reloadStarted = CompletableDeferred<Unit>()
+        val releaseReload = CompletableDeferred<Unit>()
+        remote.pageHandler = { page ->
+            when (page) {
+                1 -> {
+                    reloadStarted.complete(Unit)
+                    releaseReload.await()
+                    UlistPage(listOf(entry("v1", vote = 90, labels = refreshed.labels, voted = 4)), true)
+                }
+                2 -> UlistPage(listOf(missingPage), false)
+                else -> error("unexpected page $page")
+            }
+        }
+
+        committed(runBlocking { repo.patchAndReread("v1", FavoriteDraft(2, emptySet(), "9.0")) })
+
+        awaitUntil("automatic reload to start after writeback") { reloadStarted.isCompleted }
+        assertTrue(vm.state.loading)
+        releaseReload.complete(Unit)
+        awaitUntil("automatic reload to settle") { !vm.state.loading }
+
+        assertEquals(
+            "the reload must survive the same repository publication and append the missing page",
+            listOf("v1", "v2"),
+            vm.state.entries.map { it.id },
+        )
+        assertNull(vm.state.failedPage)
+        assertNull(vm.state.error)
+        assertFalse(vm.state.stale)
+        assertEquals(listOf(1, 2, 1, 2), remote.pages)
+        assertEquals(repo.mine.value, vm.state.entries)
+        assertEquals(90, vm.state.entries.first().vote)
+    }
+
+    @Test
     fun manualRefreshFailureKeepsConfirmedEntriesAndNextRefreshSucceeds() {
         val remote = MutableRemote()
         val sentinel = entry("v1")

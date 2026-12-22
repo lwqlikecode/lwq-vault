@@ -30,6 +30,7 @@ import com.lwq.baoku.feature.vndb.data.VndbRepository
 import com.lwq.baoku.feature.vndb.domain.voteToUi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 
 data class MineUiState(
     val loading: Boolean = false,
@@ -73,7 +74,11 @@ class VndbMineViewModel(private val repository: VndbRepository) : ViewModel() {
                 val changed = version != lastSeenWriteVersion
                 lastSeenWriteVersion = version
                 if (changed && (repository.mineStale.value || state.failedPage != null)) {
-                    reloadForMutation(version)
+                    // 让当前写回先完成 mineAttempt 与续读清理，再启动列表重载。
+                    yield()
+                    if (repository.mineStale.value || state.failedPage != null) {
+                        reloadForMutation(version)
+                    }
                 }
             }
         }
