@@ -5,6 +5,29 @@
 
 ---
 
+## 2026-12-21 · VNDB 账号与个人列表
+
+**做了什么**
+
+新增独立 `:feature:vndb` 工具箱模块：公开搜索与详情、`GET /authinfo` 验证后经独立 AES-256-GCM 存储保存 token、`POST /ulist` 显式 `user` 串行翻页、`GET /ulist_labels` 白名单、详情页唯一写入口经 `PATCH /ulist/{vnId}` 写入并在 `204` 后强制重读。搜索/详情/我的列表/账号/编辑浮层全部走 `Lwq*` 公共组件；敏感封面默认遮罩且不下载字节，剧透标签默认折叠；未登录、无 `listread`、缺 `listwrite` 与基线失败均有独立门控。
+
+**产物**
+
+- `feature/vndb/` 的 api、auth、domain、data、ui 与 `VndbTool.kt`；仅改 `settings.gradle.kts`、`app/build.gradle.kts`、`BaokuApp.kt` 三处装配。
+- 本地 `HttpServer` 合约测试、Robolectric 严格 JSON/TokenStore 测试、领域纯函数与仓库读写状态测试；不访问真实 VNDB 写接口。
+
+**怎么验的**
+
+- 实现完成后实际执行 `.\gradlew :feature:vndb:testDebugUnitTest`、`.\gradlew testDebugUnitTest`、`.\gradlew :app:assembleDebug`、`.\gradlew lintDebug`，以退出码与 XML/任务输出为准；未执行或失败的项目在此条中保留未完成状态，不写成通过。
+- 自动化只证明本地合约与纯逻辑；三皮肤、深浅色、三档布局、键盘/滚动/返回、44dp 命中区与禁用语义按下方人工矩阵在设备或模拟器验收，并保留截图/界面树/录屏。
+
+**遗留**
+
+- 真实 VNDB token、真实 Android Keystore 重启解密、真实权限门控、真实读取与写回、真实网络失败路径仍待用户在自己的设备与账号上验收；未验收前保持未验收。
+- 首版不提供移出列表（DELETE）、笔记/日期编辑、离线队列与自动重试。
+
+---
+
 ## 2026-11-27 · 第 53 轮｜M5 真机 WebDAV 与真实 v2→v3 验收
 
 **做了什么**
