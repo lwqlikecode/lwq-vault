@@ -1,16 +1,16 @@
 package com.lwq.baoku.feature.vndb.ui
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -27,10 +27,11 @@ import com.lwq.baoku.core.designsystem.components.LwqScreenTitle
 import com.lwq.baoku.core.designsystem.rememberLwqLayoutMode
 import com.lwq.baoku.core.designsystem.theme.LocalLwqTokens
 import com.lwq.baoku.feature.vndb.auth.AccountSession
+import com.lwq.baoku.feature.vndb.domain.VndbAccess
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 
-internal fun accountLabel(session: AccountSession, hasStoredToken: Boolean): String =
+fun accountLabel(session: AccountSession, hasStoredToken: Boolean): String =
     when (session) {
         AccountSession.LoggedOut -> if (hasStoredToken) "token 待验证" else "未登录"
         is AccountSession.LoggedIn -> {
@@ -45,15 +46,15 @@ internal fun accountLabel(session: AccountSession, hasStoredToken: Boolean): Str
         }
     }
 
-internal fun permissionLabel(canRead: Boolean, canWrite: Boolean): String = when {
-    !canRead -> "无读取权限"
-    canWrite -> "可读可写"
+fun permissionLabel(access: VndbAccess): String = when {
+    !access.canRead -> "无读取权限"
+    access.canWrite -> "可读可写"
     else -> "只读"
 }
 
-internal fun editGateLabel(canRead: Boolean, canWrite: Boolean): String = when {
-    !canRead -> "token 缺少 listread 权限"
-    !canWrite -> "token 缺少 listwrite 权限"
+fun editGateLabel(access: VndbAccess): String = when {
+    !access.canRead -> "token 缺少 listread 权限"
+    !access.canWrite -> "token 缺少 listwrite 权限"
     else -> ""
 }
 
@@ -88,9 +89,8 @@ fun VndbPage(
                 .padding(horizontal = horizontalSpacing),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = tokens.spacing.medium),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(tokens.spacing.small),
             ) {
                 LwqIconButton(
                     icon = MiuixIcons.Regular.Back,
@@ -98,14 +98,15 @@ fun VndbPage(
                     size = 44.dp,
                     contentDescription = "返回",
                 )
-                LwqScreenTitle(title)
+                Spacer(Modifier.width(tokens.spacing.small))
+                LwqScreenTitle(text = title, modifier = Modifier.weight(1f))
             }
+            Spacer(Modifier.padding(top = tokens.spacing.medium))
             Column(
                 modifier = Modifier
-                    .weight(1f)
                     .fillMaxWidth()
+                    .weight(1f)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(tokens.spacing.medium),
                 content = content,
             )
         }

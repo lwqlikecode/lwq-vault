@@ -1,20 +1,18 @@
 package com.lwq.baoku.feature.vndb.ui
 
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -103,61 +101,57 @@ fun VndbAccountScreen(repository: VndbRepository, onBack: () -> Unit) {
     LaunchedEffect(repository) { repository.initialize() }
 
     VndbPage(title = "账号", onBack = onBack, maxWidth = 560.dp) {
-        LwqCard(Modifier.fillMaxWidth()) {
-            LwqText("账号", color = tokens.colors.textSecondary, fontSize = 13.sp)
+        LwqCard {
+            LwqText("当前账号", color = tokens.colors.textSecondary)
             Spacer(Modifier.height(tokens.spacing.xs))
-            LwqText(
-                text = accountLabel(session, hasStoredToken),
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-            )
-            val loggedIn = session as? AccountSession.LoggedIn
-            if (loggedIn != null) {
-                val account = loggedIn.account
-                Spacer(Modifier.height(tokens.spacing.medium))
-                LwqText("用户 ID：${account.auth.id}", color = tokens.colors.textSecondary)
-                LwqText(
-                    text = "listread：${if (account.access.canRead) "有" else "无"}",
-                    color = tokens.colors.textSecondary,
-                )
-                LwqText(
-                    text = "listwrite：${if (account.access.canWrite) "有" else "无"}",
-                    color = tokens.colors.textSecondary,
-                )
-                LwqText(
-                    text = "权限：${permissionLabel(account.access.canRead, account.access.canWrite)}",
-                    color = tokens.colors.textSecondary,
-                )
+            LwqText(accountLabel(session, hasStoredToken))
+            when (val current = session) {
+                is AccountSession.LoggedIn -> {
+                    Spacer(Modifier.height(tokens.spacing.xs))
+                    LwqText("用户 id：${current.account.auth.id}", color = tokens.colors.textSecondary)
+                    val permissions = current.account.auth.permissions
+                    LwqText(
+                        "listread：${if ("listread" in permissions) "有" else "无"} · " +
+                            "listwrite：${if ("listwrite" in permissions) "有" else "无"}",
+                        color = tokens.colors.textSecondary,
+                    )
+                    LwqText(permissionLabel(current.account.access), color = tokens.colors.textSecondary)
+                }
+                AccountSession.LoggedOut -> Unit
             }
         }
+        Spacer(Modifier.height(tokens.spacing.medium))
         LwqTextField(
             value = vm.tokenDraft,
             onValueChange = vm::onTokenChange,
-            modifier = Modifier.fillMaxWidth(),
             label = "VNDB API token",
             placeholder = "粘贴 token，仅用于验证与保存",
             enabled = !vm.busy,
             keyboardType = KeyboardType.Password,
             visualTransformation = PasswordVisualTransformation(),
         )
+        Spacer(Modifier.height(tokens.spacing.medium))
         LwqButton(
             onClick = vm::verify,
             label = if (vm.busy) "验证中…" else "验证并保存",
-            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
             enabled = !vm.busy && vm.tokenDraft.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minWidth = 44.dp, minHeight = 44.dp),
         )
         vm.message?.let { text ->
+            Spacer(Modifier.height(tokens.spacing.small))
             LwqText(
                 text = text,
                 color = if (vm.messageIsError) tokens.colors.danger else tokens.colors.textSecondary,
             )
         }
+        Spacer(Modifier.height(tokens.spacing.medium))
         LwqButton(
             onClick = vm::clearToken,
             label = "清除 token",
-            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
             enabled = !vm.busy && (hasStoredToken || session is AccountSession.LoggedIn),
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minWidth = 44.dp, minHeight = 44.dp),
         )
+        Spacer(Modifier.height(tokens.spacing.small))
         LwqText(
             text = "token 只保存在本机的独立加密存储中，界面不会回显明文。",
             color = tokens.colors.textSecondary,
