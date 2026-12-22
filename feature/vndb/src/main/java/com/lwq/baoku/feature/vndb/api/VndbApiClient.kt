@@ -41,13 +41,13 @@ class VndbApiClient internal constructor(
         )
     }
 
-    override suspend fun ulistPage(user: String, page: Int): UlistPage = io {
+    override suspend fun ulistPage(user: String, page: Int, token: String?): UlistPage = io {
         VndbJson.parseUlistPage(
             transport.execute(
                 "POST",
                 "/ulist",
                 body = VndbJson.ulistPageRequest(user, page),
-                token = requireToken(),
+                token = token ?: requireToken(),
                 expectedStatus = 200,
             ),
         )

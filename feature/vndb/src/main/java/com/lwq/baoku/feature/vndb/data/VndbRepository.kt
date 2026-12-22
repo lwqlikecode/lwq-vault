@@ -7,6 +7,7 @@ import com.lwq.baoku.feature.vndb.api.CoverMemoryCache
 import com.lwq.baoku.feature.vndb.api.LabelTable
 import com.lwq.baoku.feature.vndb.api.ListBaseline
 import com.lwq.baoku.feature.vndb.api.UlistEntry
+import com.lwq.baoku.feature.vndb.api.UlistPage
 import com.lwq.baoku.feature.vndb.api.UlistPatch
 import com.lwq.baoku.feature.vndb.api.VnDetail
 import com.lwq.baoku.feature.vndb.api.VnSummary
@@ -27,6 +28,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -68,10 +71,17 @@ class VndbRepository internal constructor(
         val failedPage: Int,
     )
 
+    private sealed interface MinePageResult {
+        data class Page(val page: UlistPage) : MinePageResult
+        data class Failed(val error: VndbError) : MinePageResult
+        data object Stale : MinePageResult
+    }
+
     // stateLock guards every check+commit of account state; storageMutex serializes disk writes and clears.
     private val stateLock = Any()
     private val storageMutex = Mutex()
     private val initMutex = Mutex()
+    private val mineRequestMutex = Mutex()
     private var initializeCompleted = false
     private var epoch = 0L
     private var mineAttempt = 0L
@@ -226,24 +236,11 @@ class VndbRepository internal constructor(
     }
 
     private suspend fun <T> publicCall(block: suspend () -> T): VndbOutcome<T> {
-        val generation = synchronized(stateLock) { sessionStore.currentGeneration() }
         return try {
-            val value = block()
-            synchronized(stateLock) {
-                if (sessionStore.currentGeneration() != generation) {
-                    VndbOutcome.Stale
-                } else {
-                    VndbOutcome.Success(value)
-                }
-            }
+            // 公开接口不携带 token，也不受账号代际影响；旧查询覆盖由调用方本地序号与取消负责。
+            VndbOutcome.Success(block())
         } catch (error: VndbError) {
-            synchronized(stateLock) {
-                if (sessionStore.currentGeneration() != generation) {
-                    VndbOutcome.Stale
-                } else {
-                    VndbOutcome.Failure(error)
-                }
-            }
+            VndbOutcome.Failure(error)
         }
     }
 
@@ -350,33 +347,67 @@ class VndbRepository internal constructor(
         initial.forEach { merged[it.id] = it }
         var page = startPage
         while (true) {
-            synchronized(stateLock) {
-                if (!isMineAttemptCurrentLocked(generation, attempt)) return VndbOutcome.Stale
+            when (val fetched = fetchMinePage(logged, generation, attempt, page)) {
+                MinePageResult.Stale -> return VndbOutcome.Stale
+                is MinePageResult.Failed -> {
+                    synchronized(stateLock) {
+                        if (!isMineAttemptCurrentLocked(generation, attempt)) return VndbOutcome.Stale
+                        if (!isRetry && page == startPage) return VndbOutcome.Failure(fetched.error)
+                        val partial = merged.values.toList()
+                        _mine.value = partial
+                        mineContinuation = MineContinuation(generation, partial.toList(), page)
+                        return VndbOutcome.Success(MineLoad.Partial(partial, page, fetched.error))
+                    }
+                }
+                is MinePageResult.Page -> {
+                    val result = fetched.page
+                    synchronized(stateLock) {
+                        if (!isMineAttemptCurrentLocked(generation, attempt)) return VndbOutcome.Stale
+                        result.entries.forEach { merged[it.id] = it }
+                        if (!result.more) {
+                            val complete = merged.values.toList()
+                            _mine.value = complete
+                            _mineStale.value = false
+                            mineContinuation = null
+                            return VndbOutcome.Success(MineLoad.Complete(complete))
+                        }
+                    }
+                    page += 1
+                }
             }
+        }
+    }
+
+    private suspend fun fetchMinePage(
+        logged: AccountSession.LoggedIn,
+        generation: Long,
+        attempt: Long,
+        page: Int,
+    ): MinePageResult {
+        // 跨 loadMine/retryMine/attempt 串行化真实页传输；等待锁可取消且尚未占用请求。
+        mineRequestMutex.lock()
+        try {
+            currentCoroutineContext().ensureActive()
+            val token = synchronized(stateLock) {
+                // 获得锁后、真正发请求前复核：等待期间失效的旧 attempt 不得补发下一页。
+                if (!isMineAttemptCurrentLocked(generation, attempt)) return MinePageResult.Stale
+                // 与 Task8 相同：token 与 user 在同一临界区快照，避免旧 user 搭配换号后的新 token。
+                tokenCache.get()
+            } ?: return MinePageResult.Failed(VndbError.Unauthorized)
             val result = try {
-                remote.ulistPage(logged.account.auth.id, page)
+                // 阻塞传输一旦发起，取消不得提前解锁；新 attempt 必须等旧 transport 实际返回。
+                withContext(NonCancellable) {
+                    remote.ulistPage(logged.account.auth.id, page, token)
+                }
             } catch (error: VndbError) {
-                synchronized(stateLock) {
-                    if (!isMineAttemptCurrentLocked(generation, attempt)) return VndbOutcome.Stale
-                    if (!isRetry && page == startPage) return VndbOutcome.Failure(error)
-                    val partial = merged.values.toList()
-                    _mine.value = partial
-                    mineContinuation = MineContinuation(generation, partial.toList(), page)
-                    return VndbOutcome.Success(MineLoad.Partial(partial, page, error))
-                }
+                // 调用方已取消时连失败/Partial 也不得发布。
+                currentCoroutineContext().ensureActive()
+                return MinePageResult.Failed(error)
             }
-            synchronized(stateLock) {
-                if (!isMineAttemptCurrentLocked(generation, attempt)) return VndbOutcome.Stale
-                result.entries.forEach { merged[it.id] = it }
-                if (!result.more) {
-                    val complete = merged.values.toList()
-                    _mine.value = complete
-                    _mineStale.value = false
-                    mineContinuation = null
-                    return VndbOutcome.Success(MineLoad.Complete(complete))
-                }
-            }
-            page += 1
+            currentCoroutineContext().ensureActive()
+            return MinePageResult.Page(result)
+        } finally {
+            mineRequestMutex.unlock()
         }
     }
 

@@ -120,7 +120,7 @@ class VndbSearchLogicTest {
     }
 
     @Test
-    fun staleCurrentRequestLeavesLoadingInsteadOfHanging() = runBlocking {
+    fun staleCurrentRequestLeavesLoadingWithoutClaimingExpiry() = runBlocking {
         val stale: VndbOutcome<List<VnSummary>> = VndbOutcome.Stale
         val searched = CompletableDeferred<Unit>()
         var calls = 0
@@ -138,7 +138,8 @@ class VndbSearchLogicTest {
         awaitState(controller, "current stale request to leave loading") { !it.loading }
         assertFalse(controller.state.value.loading)
         assertNull(controller.state.value.results)
-        assertEquals("结果已过期，请重试", controller.state.value.error)
+        assertEquals("加载未完成，请重试", controller.state.value.error)
+        assertFalse(controller.state.value.error!!.contains("过期"))
         assertEquals("abc", controller.state.value.query)
 
         controller.retry()

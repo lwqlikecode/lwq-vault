@@ -124,7 +124,7 @@ class VndbRepositoryReadTest {
             calls += "detail:$vnId"
             return detailHandler(vnId)
         }
-        override suspend fun ulistPage(user: String, page: Int): UlistPage {
+        override suspend fun ulistPage(user: String, page: Int, token: String?): UlistPage {
             calls += "page:$page"
             pages += user to page
             return pageHandler(user, page)
@@ -144,6 +144,19 @@ class VndbRepositoryReadTest {
     }
 
     private val summary = VnSummary("v17", "沙耶之歌", null, null, null, null, null)
+    private val detail = VnDetail(
+        id = "v17",
+        title = "沙耶之歌",
+        alttitle = "Saya no Uta",
+        released = "2003-01-01",
+        rating = 8.5,
+        votecount = 100,
+        lengthMinutes = 120,
+        description = "简介",
+        image = null,
+        developers = listOf("Nitro+"),
+        tags = emptyList(),
+    )
     private fun entry(id: String) = UlistEntry(id, null, emptyList(), null, null, null, summary.copy(id = id))
 
     @Test
@@ -208,19 +221,73 @@ class VndbRepositoryReadTest {
     }
 
     @Test
-    fun oldGenerationSearchIsDiscardedAfterAccountClear() = runBlocking {
+    fun publicSearchReturnsSuccessAfterAccountClearDuringRequest() = runBlocking {
         val remote = FakeRemote()
+        val entered = CompletableDeferred<Unit>()
         val gate = CompletableDeferred<Unit>()
-        remote.searchHandler = { gate.await(); listOf(summary) }
+        remote.searchHandler = { entered.complete(Unit); gate.await(); listOf(summary) }
         val repo = VndbRepository(remote, FakeStore("old-token"))
         repo.initialize()
         val pending = async { repo.search("沙耶") }
-        while (remote.calls.none { it == "search:沙耶" }) { yield() }
+        withTimeout(5_000) { entered.await() }
         repo.clearAccount()
         gate.complete(Unit)
-        assertEquals(VndbOutcome.Stale, pending.await())
+        assertEquals(VndbOutcome.Success(listOf(summary)), pending.await())
         assertTrue(repo.session.value is AccountSession.LoggedOut)
         assertNull(repo.labels.value)
+    }
+
+    @Test
+    fun publicSearchReturnsOriginalErrorAfterAccountSwitchDuringRequest() = runBlocking {
+        val remote = FakeRemote()
+        val entered = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val error = VndbError.HttpFailure(503)
+        remote.searchHandler = { entered.complete(Unit); gate.await(); throw error }
+        val repo = VndbRepository(remote, FakeStore("old-token"))
+        repo.initialize()
+        val pending = async { repo.search("沙耶") }
+        withTimeout(5_000) { entered.await() }
+        remote.authHandler = { AuthInfo("u999", "new_user", listOf("listread")) }
+        assertTrue(repo.verifyAndSave("new-token") is VndbOutcome.Success)
+        gate.complete(Unit)
+        assertEquals(VndbOutcome.Failure(error), pending.await())
+        assertTrue(repo.session.value is AccountSession.LoggedIn)
+    }
+
+    @Test
+    fun publicDetailReturnsSuccessAfterAccountClearDuringRequest() = runBlocking {
+        val remote = FakeRemote()
+        val entered = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        remote.detailHandler = { entered.complete(Unit); gate.await(); detail }
+        val repo = VndbRepository(remote, FakeStore("old-token"))
+        repo.initialize()
+        val pending = async { repo.detail("v17") }
+        withTimeout(5_000) { entered.await() }
+        repo.clearAccount()
+        gate.complete(Unit)
+        assertEquals(VndbOutcome.Success(detail), pending.await())
+        assertTrue(repo.session.value is AccountSession.LoggedOut)
+        assertTrue(repo.baselines.value.isEmpty())
+    }
+
+    @Test
+    fun publicDetailReturnsOriginalErrorAfterAccountSwitchDuringRequest() = runBlocking {
+        val remote = FakeRemote()
+        val entered = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val error = VndbError.NetworkFailure(NetworkFailureKind.Timeout)
+        remote.detailHandler = { entered.complete(Unit); gate.await(); throw error }
+        val repo = VndbRepository(remote, FakeStore("old-token"))
+        repo.initialize()
+        val pending = async { repo.detail("v17") }
+        withTimeout(5_000) { entered.await() }
+        remote.authHandler = { AuthInfo("u999", "new_user", listOf("listread")) }
+        assertTrue(repo.verifyAndSave("new-token") is VndbOutcome.Success)
+        gate.complete(Unit)
+        assertEquals(VndbOutcome.Failure(error), pending.await())
+        assertTrue(repo.session.value is AccountSession.LoggedIn)
     }
 
     @Test

@@ -80,7 +80,7 @@ class VndbRepositoryWriteTest {
 
         override suspend fun vnDetail(vnId: String): VnDetail? = null
 
-        override suspend fun ulistPage(user: String, page: Int): UlistPage {
+        override suspend fun ulistPage(user: String, page: Int, token: String?): UlistPage {
             pageCalls += 1
             pageHandler?.let { return it(user, page) }
             return UlistPage(mineEntries, false)

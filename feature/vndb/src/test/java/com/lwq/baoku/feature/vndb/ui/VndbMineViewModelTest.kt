@@ -63,7 +63,7 @@ class VndbMineViewModelTest {
 
         override suspend fun vnDetail(vnId: String): VnDetail? = null
 
-        override suspend fun ulistPage(user: String, page: Int): UlistPage {
+        override suspend fun ulistPage(user: String, page: Int, token: String?): UlistPage {
             pages += page
             return pageHandler(page)
         }

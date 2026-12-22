@@ -101,7 +101,7 @@ class VndbRuntimeRecoveryTest {
 
         override suspend fun vnDetail(vnId: String): VnDetail? = error("unused")
 
-        override suspend fun ulistPage(user: String, page: Int): UlistPage = error("unused")
+        override suspend fun ulistPage(user: String, page: Int, token: String?): UlistPage = error("unused")
 
         override suspend fun baseline(user: String, vnId: String, token: String?): ListBaseline? = error("unused")
 

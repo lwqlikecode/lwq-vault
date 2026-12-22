@@ -98,8 +98,8 @@ class SearchController(
                     _state.update { it.copy(loading = false, results = null, error = outcome.error.userMessage()) }
                 }
                 VndbOutcome.Stale -> if (current == sequence) {
-                    // 当前请求被判过期时给可重试错误；旧代际仍由 current == sequence 挡在外面。
-                    _state.update { it.copy(loading = false, results = null, error = "结果已过期，请重试") }
+                    // 公开结果被丢弃时只结束加载并给出可重试提示，不把丢弃说成账号过期。
+                    _state.update { it.copy(loading = false, results = null, error = "加载未完成，请重试") }
                 }
             }
         }

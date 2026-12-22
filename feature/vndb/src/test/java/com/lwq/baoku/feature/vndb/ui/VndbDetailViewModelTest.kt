@@ -100,7 +100,7 @@ class VndbDetailViewModelTest {
             return detailHandler(vnId)
         }
 
-        override suspend fun ulistPage(user: String, page: Int): UlistPage = UlistPage(emptyList(), false)
+        override suspend fun ulistPage(user: String, page: Int, token: String?): UlistPage = UlistPage(emptyList(), false)
 
         override suspend fun baseline(user: String, vnId: String, token: String?): ListBaseline? {
             events += "baseline"
@@ -224,6 +224,22 @@ class VndbDetailViewModelTest {
         awaitUntil("public retry success") { !vm.loadingPublic && vm.detail == demoDetail }
         assertNull(vm.publicError)
         assertEquals(listOf("v17", "v17"), remote.detailCalls)
+    }
+
+    @Test
+    fun loadPublicStaleStopsLoadingWithoutClaimingMissingOrExpired() {
+        val remote = FakeRemote()
+        val repo = VndbRepository(remote, Store())
+        val vm = VndbDetailViewModel(repo, "v17") { VndbOutcome.Stale }
+
+        vm.loadPublic()
+        awaitUntil("stale public detail to settle") { !vm.loadingPublic }
+
+        assertNull(vm.detail)
+        assertEquals("加载未完成，请重试", vm.publicError)
+        assertFalse(vm.publicError == "条目不存在")
+        assertFalse(vm.publicError!!.contains("过期"))
+        assertTrue(remote.detailCalls.isEmpty())
     }
 
     @Test

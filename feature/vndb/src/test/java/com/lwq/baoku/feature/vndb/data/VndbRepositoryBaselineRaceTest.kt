@@ -54,7 +54,7 @@ class VndbRepositoryBaselineRaceTest {
 
         override suspend fun vnDetail(vnId: String): VnDetail? = null
 
-        override suspend fun ulistPage(user: String, page: Int) = UlistPage(mineEntries, false)
+        override suspend fun ulistPage(user: String, page: Int, token: String?) = UlistPage(mineEntries, false)
 
         override suspend fun baseline(user: String, vnId: String, token: String?): ListBaseline? {
             baselineCalls += 1

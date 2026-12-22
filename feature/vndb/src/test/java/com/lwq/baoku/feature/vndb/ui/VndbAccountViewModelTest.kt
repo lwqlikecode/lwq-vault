@@ -75,7 +75,7 @@ class VndbAccountViewModelTest {
 
         override suspend fun vnDetail(vnId: String): VnDetail? = null
 
-        override suspend fun ulistPage(user: String, page: Int): UlistPage = UlistPage(emptyList(), false)
+        override suspend fun ulistPage(user: String, page: Int, token: String?): UlistPage = UlistPage(emptyList(), false)
 
         override suspend fun baseline(user: String, vnId: String, token: String?): ListBaseline? = null
 

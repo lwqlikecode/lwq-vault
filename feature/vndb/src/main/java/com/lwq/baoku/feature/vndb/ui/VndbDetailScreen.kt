@@ -17,7 +17,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lwq.baoku.core.designsystem.components.LwqButton
 import com.lwq.baoku.core.designsystem.components.LwqCard
-import com.lwq.baoku.core.designsystem.components.LwqEmptyState
 import com.lwq.baoku.core.designsystem.components.LwqText
 import com.lwq.baoku.core.designsystem.theme.LocalLwqTokens
 import com.lwq.baoku.feature.vndb.VndbRoutes
@@ -38,6 +37,7 @@ import kotlinx.coroutines.launch
 class VndbDetailViewModel(
     private val repository: VndbRepository,
     private val vnId: String,
+    private val detailLoader: suspend (String) -> VndbOutcome<VnDetail?> = repository::detail,
 ) : ViewModel() {
     var loadingPublic by mutableStateOf(true)
         private set
@@ -67,7 +67,7 @@ class VndbDetailViewModel(
         loadingPublic = true
         publicError = null
         viewModelScope.launch {
-            when (val outcome = repository.detail(vnId)) {
+            when (val outcome = detailLoader(vnId)) {
                 is VndbOutcome.Success -> {
                     detail = outcome.value
                     loadingPublic = false
@@ -77,7 +77,10 @@ class VndbDetailViewModel(
                     loadingPublic = false
                     publicError = outcome.error.userMessage()
                 }
-                VndbOutcome.Stale -> loadingPublic = false
+                VndbOutcome.Stale -> {
+                    loadingPublic = false
+                    publicError = "加载未完成，请重试"
+                }
             }
         }
     }
@@ -245,7 +248,11 @@ fun VndbDetailScreen(
                 Spacer(Modifier.height(tokens.spacing.small))
                 LwqButton(onClick = vm::loadPublic, label = "重试")
             }
-            vm.detail == null -> LwqEmptyState(title = "条目不存在")
+            vm.detail == null -> {
+                LwqText("加载未完成，请重试", color = tokens.colors.textSecondary)
+                Spacer(Modifier.height(tokens.spacing.small))
+                LwqButton(onClick = vm::loadPublic, label = "重试")
+            }
             else -> {
                 val detail = vm.detail!!
                 VndbCover(
