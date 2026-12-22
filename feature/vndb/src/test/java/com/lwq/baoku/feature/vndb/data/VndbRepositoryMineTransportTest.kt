@@ -13,6 +13,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +24,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -72,6 +74,7 @@ class VndbRepositoryMineTransportTest {
 
         val requests = CopyOnWriteArrayList<RecordedRequest>()
         val pageCalls = AtomicInteger()
+        val baselineCalls = AtomicInteger()
         val inFlight = AtomicInteger()
         val maxInFlight = AtomicInteger()
         val secondPageEntered = CountDownLatch(1)
@@ -98,6 +101,10 @@ class VndbRepositoryMineTransportTest {
                 }
                 method == "POST" && path == "/ulist" -> {
                     require(expectedStatus == 200)
+                    if (JSONObject(body!!).has("filters")) {
+                        val call = baselineCalls.incrementAndGet()
+                        return if (call == 1) """{"results":[]}""" else REFRESHED_BASELINE_JSON
+                    }
                     val call = pageCalls.incrementAndGet()
                     val active = inFlight.incrementAndGet()
                     maxInFlight.accumulateAndGet(active) { current, candidate -> maxOf(current, candidate) }
@@ -325,6 +332,47 @@ class VndbRepositoryMineTransportTest {
         }
     }
 
+    @Test
+    fun cancelledSoleLoadMineSuccessDoesNotOverwriteSentinelSnapshotOrClearMineStale() = runBlocking {
+        val transport = ScriptedTransport()
+        val repo = ready(transport)
+
+        // 预置非空哨兵快照，并通过 confirmReread 把 mine 标为 stale。
+        assertTrue(repo.loadMine() is VndbOutcome.Success)
+        assertEquals(listOf("v101"), repo.mine.value.map { it.id })
+        assertTrue(repo.loadBaseline("v17") is VndbOutcome.Success)
+        assertTrue(repo.baselines.value.containsKey("v17"))
+        assertNull(repo.baselines.value["v17"])
+        val reread = repo.confirmReread("v17")
+        assertTrue(reread is VndbOutcome.Success && reread.value != null)
+        assertEquals(listOf("v101"), repo.mine.value.map { it.id })
+        assertTrue("预置条件：mineStale 必须为 true", repo.mineStale.value)
+
+        val gate = ScriptedTransport.Gate().also { transport.gates[2] = it }
+        val pending = async(Dispatchers.Default) { repo.loadMine() }
+        try {
+            assertTrue("唯一在途 loadMine 的成功页应进入阻塞传输", gate.entered.await(5, TimeUnit.SECONDS))
+            assertEquals(1, transport.inFlight.get())
+            assertEquals(2, transport.pageCalls.get())
+            pending.cancel()
+            assertTrue(pending.isCancelled)
+
+            gate.release.countDown()
+            assertTrue(gate.completed.await(5, TimeUnit.SECONDS))
+            pending.join()
+            assertTrue("旧 Deferred 必须确已取消", pending.isCancelled)
+            assertTrue(runCatching { pending.await() }.exceptionOrNull() is CancellationException)
+
+            assertEquals("取消的成功结果不得覆盖哨兵 mine", listOf("v101"), repo.mine.value.map { it.id })
+            assertEquals(85, repo.mine.value.single().vote)
+            assertTrue("取消的成功结果不得清掉 mineStale", repo.mineStale.value)
+            assertEquals(2, transport.pageCalls.get())
+            assertEquals(1, transport.maxInFlight.get())
+        } finally {
+            gate.release.countDown()
+        }
+    }
+
     private companion object {
         const val BASE = "https://api.vndb.test/kana"
         const val OLD_TOKEN = "old-token"
@@ -333,5 +381,7 @@ class VndbRepositoryMineTransportTest {
             """{"results":[{"id":"v101","vote":85,"labels":[{"id":1,"label":"Playing"}],"added":1,"lastmod":1,"voted":2,"vn":{"title":"旧页"}}],"more":false}"""
         const val NEW_PAGE_JSON =
             """{"results":[{"id":"v202","vote":90,"labels":[{"id":2,"label":"Finished"}],"added":1,"lastmod":3,"voted":4,"vn":{"title":"新页"}}],"more":false}"""
+        const val REFRESHED_BASELINE_JSON =
+            """{"results":[{"id":"v17","vote":90,"labels":[{"id":2,"label":"Finished"}],"lastmod":3,"voted":4}]}"""
     }
 }
