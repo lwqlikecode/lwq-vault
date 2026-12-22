@@ -14,9 +14,11 @@ class VndbTokenStore internal constructor(
     private val prefs: SharedPreferences,
     private val cipherFactory: TokenCipherFactory,
 ) {
-    fun read(): String? {
+    fun read(): String? = try {
         val blob = prefs.getString(KEY_BLOB, null) ?: return null
-        return VndbTokenEnvelope.open(blob, cipherFactory)
+        VndbTokenEnvelope.open(blob, cipherFactory)
+    } catch (_: Exception) {
+        null
     }
 
     fun write(token: String): Boolean {
