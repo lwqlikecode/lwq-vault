@@ -404,6 +404,8 @@ class VndbRepository internal constructor(
             if (!isLoggedGenerationCurrentLocked(generation) || baselineRevisionLocked(vnId) != revision) {
                 VndbOutcome.Stale
             } else {
+                // 发布即推进 revision：更早发起、更晚返回的 load/confirmReread 结果不得覆盖本次发布。
+                bumpBaselineRevisionLocked(vnId)
                 _baselines.value = _baselines.value + (vnId to baseline)
                 _staleVnIds.value = _staleVnIds.value - vnId
                 VndbOutcome.Success(baseline)
@@ -517,28 +519,42 @@ class VndbRepository internal constructor(
         }
     }
 
-    /** 写回已确认但重读失败后的“只重读”入口：不发送 PATCH，也不重复保存。 */
+    /**
+     * 写回已确认但重读失败后的“只重读”入口：不发送 PATCH，也不重复保存。
+     *
+     * 与 loadBaseline 共用 baselineRevision 栅栏：发起时记录 revision，发布结果（含远程 null
+     * 标 stale）前在 stateLock 内复核 generation 与 revision 并推进 revision，使更早发起、
+     * 更晚返回的读取或重读不得覆盖本次结果，也避免旧读取清掉本次标出的 stale。
+     * 失败路径未发布任何状态，沿用既有约定：仅代际变化返回 Stale，否则 Failure。
+     */
     suspend fun confirmReread(vnId: String): VndbOutcome<ListBaseline?> {
         if (!VndbRoutes.isValidVnId(vnId)) return VndbOutcome.Failure(VndbError.InvalidInput)
         lateinit var logged: AccountSession.LoggedIn
         var generation = 0L
+        var revision = 0L
         synchronized(stateLock) {
             val current = loggedInLocked() ?: return VndbOutcome.Failure(VndbError.Unauthorized)
             if (!current.account.access.canRead) return VndbOutcome.Failure(VndbError.Forbidden)
             logged = current
             generation = sessionStore.currentGeneration()
+            revision = baselineRevisionLocked(vnId)
         }
         return try {
             val refreshed = remote.baseline(logged.account.auth.id, vnId)
             synchronized(stateLock) {
                 when {
-                    !isLoggedGenerationCurrentLocked(generation) -> VndbOutcome.Stale
+                    !isLoggedGenerationCurrentLocked(generation) ||
+                        baselineRevisionLocked(vnId) != revision -> VndbOutcome.Stale
                     refreshed == null -> {
+                        // 远程 null 同样是一次 fence：标 stale 并推进 revision，旧读取不得借此清掉 stale。
+                        bumpBaselineRevisionLocked(vnId)
                         _staleVnIds.value = _staleVnIds.value + vnId
                         VndbOutcome.Success(null)
                     }
                     else -> {
                         val wasInList = _baselines.value[vnId] != null
+                        // 同一把 stateLock 内原子完成 fence 与全部发布，避免部分提交被并发读取观察到。
+                        bumpBaselineRevisionLocked(vnId)
                         _baselines.value = _baselines.value + (vnId to refreshed)
                         _staleVnIds.value = _staleVnIds.value - vnId
                         _writeVersion.value = _writeVersion.value + 1
