@@ -36,58 +36,130 @@ data class MineUiState(
     val entries: List<UlistEntry> = emptyList(),
     val error: String? = null,
     val failedPage: Int? = null,
+    val stale: Boolean = false,
 )
 
 class VndbMineViewModel(private val repository: VndbRepository) : ViewModel() {
-    var state by mutableStateOf(MineUiState())
+    var state by mutableStateOf(
+        MineUiState(
+            entries = repository.mine.value,
+            stale = repository.mineStale.value,
+        ),
+    )
         private set
     private var loadJob: Job? = null
+    private var loadSequence = 0L
+    private var loadedGeneration: Long? = null
+    private var mutationReloadVersion: Long? = null
+    private var lastSeenWriteVersion = repository.writeVersion.value
+    private var lastSeenMineStale = repository.mineStale.value
 
-    fun refresh() {
-        loadJob?.cancel()
-        state = state.copy(loading = true, error = null, failedPage = null)
-        loadJob = viewModelScope.launch {
-            state = when (val outcome = repository.loadMine()) {
-                is VndbOutcome.Success -> when (val load = outcome.value) {
-                    is MineLoad.Complete -> MineUiState(entries = load.entries)
-                    is MineLoad.Partial -> MineUiState(
-                        entries = load.entries,
-                        error = load.error.userMessage(),
-                        failedPage = load.failedPage,
-                    )
+    init {
+        viewModelScope.launch {
+            repository.mine.collect { entries ->
+                state = state.copy(entries = entries)
+            }
+        }
+        viewModelScope.launch {
+            repository.mineStale.collect { stale ->
+                val becameTrue = stale && !lastSeenMineStale
+                lastSeenMineStale = stale
+                state = state.copy(stale = stale)
+                if (becameTrue) reloadForMutation(repository.writeVersion.value)
+            }
+        }
+        viewModelScope.launch {
+            repository.writeVersion.collect { version ->
+                val changed = version != lastSeenWriteVersion
+                lastSeenWriteVersion = version
+                if (changed && (repository.mineStale.value || state.failedPage != null)) {
+                    reloadForMutation(version)
                 }
-                is VndbOutcome.Failure -> MineUiState(error = outcome.error.userMessage())
-                VndbOutcome.Stale -> MineUiState()
             }
         }
     }
 
+    fun onSessionChanged(generation: Long?, canRead: Boolean) {
+        if (generation == null || !canRead) {
+            clear()
+            return
+        }
+        if (loadedGeneration != generation) {
+            mutationReloadVersion = null
+            refresh()
+        }
+    }
+
+    fun refresh() {
+        val current = repository.session.value as? AccountSession.LoggedIn
+        if (current != null && current.account.access.canRead) {
+            loadedGeneration = current.generation
+        }
+        startLoad(clearFailedPage = true) { repository.loadMine() }
+    }
+
     fun retryFailedPage() {
-        // retryMine 会消费仓库的续页上下文；重入点击不得取消或覆盖正在进行的第一次重试。
         if (state.loading) return
         val page = state.failedPage ?: return
         val entries = state.entries
+        startLoad(clearFailedPage = false) { repository.retryMine(entries, page) }
+    }
+
+    private fun reloadForMutation(version: Long) {
+        if (mutationReloadVersion == version) return
+        val current = repository.session.value as? AccountSession.LoggedIn ?: return
+        if (!current.account.access.canRead || loadedGeneration != current.generation) return
+        mutationReloadVersion = version
+        refresh()
+    }
+
+    private fun startLoad(
+        clearFailedPage: Boolean,
+        load: suspend () -> VndbOutcome<MineLoad>,
+    ) {
         loadJob?.cancel()
-        state = state.copy(loading = true, error = null)
+        val sequence = ++loadSequence
+        state = state.copy(
+            loading = true,
+            error = null,
+            failedPage = if (clearFailedPage) null else state.failedPage,
+        )
         loadJob = viewModelScope.launch {
-            state = when (val outcome = repository.retryMine(entries, page)) {
+            val outcome = load()
+            if (sequence != loadSequence) return@launch
+            state = when (outcome) {
                 is VndbOutcome.Success -> when (val load = outcome.value) {
-                    is MineLoad.Complete -> MineUiState(entries = load.entries)
-                    is MineLoad.Partial -> MineUiState(
-                        entries = load.entries,
+                    is MineLoad.Complete -> state.copy(
+                        loading = false,
+                        error = null,
+                        failedPage = null,
+                        stale = repository.mineStale.value,
+                    )
+                    is MineLoad.Partial -> state.copy(
+                        loading = false,
                         error = load.error.userMessage(),
                         failedPage = load.failedPage,
                     )
                 }
-                is VndbOutcome.Failure -> state.copy(loading = false, error = outcome.error.userMessage())
-                VndbOutcome.Stale -> MineUiState()
+                is VndbOutcome.Failure -> state.copy(
+                    loading = false,
+                    error = outcome.error.userMessage(),
+                    failedPage = if (clearFailedPage) null else state.failedPage,
+                )
+                VndbOutcome.Stale -> state.copy(loading = false)
             }
         }
     }
 
     fun clear() {
         loadJob?.cancel()
-        state = MineUiState()
+        loadSequence += 1
+        loadedGeneration = null
+        mutationReloadVersion = null
+        state = MineUiState(
+            entries = repository.mine.value,
+            stale = repository.mineStale.value,
+        )
     }
 }
 
@@ -100,15 +172,14 @@ fun VndbMineScreen(
 ) {
     val tokens = LocalLwqTokens.current
     val session by repository.session.collectAsStateWithLifecycle()
-    val stale by repository.mineStale.collectAsStateWithLifecycle()
     val vm: VndbMineViewModel = viewModel(
         key = "vndb-mine",
         factory = VndbViewModelFactory { VndbMineViewModel(repository) },
     )
     val current = session as? AccountSession.LoggedIn
-    LaunchedEffect(current?.generation) {
-        if (current?.account?.access?.canRead == true) vm.refresh()
-        else vm.clear()
+    val canRead = current?.account?.access?.canRead == true
+    LaunchedEffect(current?.generation, canRead) {
+        vm.onSessionChanged(current?.generation, canRead)
     }
 
     VndbPage(title = "我的列表", onBack = onBack) {
@@ -129,15 +200,38 @@ fun VndbMineScreen(
                 Spacer(Modifier.height(tokens.spacing.small))
                 LwqButton(onClick = vm::refresh, label = "重试")
             }
+            vm.state.entries.isEmpty() && vm.state.stale -> {
+                LwqCard {
+                    LwqText("列表已过期，请重新加载", color = tokens.colors.textSecondary)
+                    Spacer(Modifier.height(tokens.spacing.xs))
+                    LwqButton(onClick = vm::refresh, label = "重新加载")
+                }
+            }
             vm.state.entries.isEmpty() -> {
                 LwqEmptyState(title = "列表还是空的", subtitle = "在作品详情页保存收藏后会出现在这里")
             }
             else -> {
-                if (stale) {
+                if (vm.state.loading) {
+                    LwqText("正在刷新列表…", color = tokens.colors.textSecondary)
+                    Spacer(Modifier.height(tokens.spacing.small))
+                }
+                if (vm.state.stale) {
                     LwqCard {
                         LwqText("列表已过期，请重新加载", color = tokens.colors.textSecondary)
                         Spacer(Modifier.height(tokens.spacing.xs))
-                        LwqButton(onClick = vm::refresh, label = "重新加载")
+                        LwqButton(
+                            onClick = vm::refresh,
+                            label = "重新加载",
+                            enabled = !vm.state.loading,
+                        )
+                    }
+                    Spacer(Modifier.height(tokens.spacing.small))
+                }
+                if (vm.state.error != null && vm.state.failedPage == null) {
+                    LwqText(vm.state.error!!, color = tokens.colors.danger)
+                    if (!vm.state.stale) {
+                        Spacer(Modifier.height(tokens.spacing.xs))
+                        LwqButton(onClick = vm::refresh, label = "重试")
                     }
                     Spacer(Modifier.height(tokens.spacing.small))
                 }
@@ -159,7 +253,7 @@ fun VndbMineScreen(
                     }
                     Spacer(Modifier.height(tokens.spacing.small))
                 }
-                if (vm.state.failedPage != null) {
+                if (vm.state.failedPage != null && !vm.state.loading) {
                     LwqText("加载失败，点击重试", color = tokens.colors.danger)
                     LwqButton(onClick = vm::retryFailedPage, label = "重试这一页")
                 }
