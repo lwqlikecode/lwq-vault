@@ -159,17 +159,27 @@ class VndbRepository internal constructor(
     suspend fun clearAccount(): Boolean {
         // Memory is cleared before the first suspension; a cancelled caller still finishes the disk clear.
         synchronized(stateLock) {
-            epoch += 1
-            tokenCache.set(null)
-            _hasStoredToken.value = false
-            sessionStore.clear()
-            clearPersonalCachesLocked()
+            clearAccountMemoryLocked()
         }
         return withContext(NonCancellable) {
             withContext(Dispatchers.IO) {
-                storageMutex.withLock { tokenStore.clear() }
+                storageMutex.withLock {
+                    val cleared = tokenStore.clear()
+                    synchronized(stateLock) {
+                        clearAccountMemoryLocked()
+                    }
+                    cleared
+                }
             }
         }
+    }
+
+    private fun clearAccountMemoryLocked() {
+        epoch += 1
+        tokenCache.set(null)
+        _hasStoredToken.value = false
+        sessionStore.clear()
+        clearPersonalCachesLocked()
     }
 
     private fun clearPersonalCachesLocked() {

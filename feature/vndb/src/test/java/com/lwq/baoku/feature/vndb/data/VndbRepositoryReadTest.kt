@@ -21,9 +21,11 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
@@ -59,6 +61,7 @@ class VndbRepositoryReadTest {
         val clearCalls = AtomicInteger()
         val readEntered = CompletableDeferred<Unit>()
         val writeEntered = CompletableDeferred<Unit>()
+        val gatedWriteEntered = CompletableDeferred<Unit>()
         val clearEntered = CompletableDeferred<Unit>()
 
         fun failNextRead(error: Throwable) {
@@ -77,7 +80,10 @@ class VndbRepositoryReadTest {
         override fun write(token: String): Boolean {
             writeCalls.incrementAndGet()
             writeEntered.complete(Unit)
-            writeGate?.await()
+            writeGate?.let { gate ->
+                gatedWriteEntered.complete(Unit)
+                gate.await()
+            }
             if (!writeResult) return false
             value = token
             return true
@@ -610,6 +616,48 @@ class VndbRepositoryReadTest {
             clearGate.countDown()
             readGate.countDown()
         }
+    }
+
+    @Test
+    fun initializeQueuedBeforePendingDiskClearDoesNotResurrectAccount() = runBlocking {
+        val remote = FakeRemote()
+        val store = FakeStore(null)
+        val repo = VndbRepository(remote, store)
+        remote.authHandler = { AuthInfo("u-old", "old_user", listOf("listread", "listwrite")) }
+        assertTrue(repo.verifyAndSave("seed") is VndbOutcome.Success)
+        val writeGate = CountDownLatch(1)
+        store.writeGate = writeGate
+        val holder = async(Dispatchers.IO) { repo.verifyAndSave("holder") }
+        try {
+            withTimeout(5_000) { store.gatedWriteEntered.await() }
+        } catch (error: Throwable) {
+            writeGate.countDown()
+            throw error
+        }
+
+        try {
+            withContext(Dispatchers.IO) {
+                val init = async(start = CoroutineStart.UNDISPATCHED) { repo.initialize() }
+                val clear = async(start = CoroutineStart.UNDISPATCHED) { repo.clearAccount() }
+                try {
+                    assertTrue(repo.session.value is AccountSession.LoggedOut)
+                    assertNull(repo.currentTokenForTest())
+                    assertFalse(repo.hasStoredToken.value)
+                } finally {
+                    writeGate.countDown()
+                }
+                assertEquals(VndbOutcome.Stale, withTimeout(5_000) { holder.await() })
+                assertTrue(withTimeout(5_000) { clear.await() })
+                withTimeout(5_000) { init.await() }
+            }
+        } finally {
+            writeGate.countDown()
+        }
+
+        assertNull(store.value)
+        assertTrue(repo.session.value is AccountSession.LoggedOut)
+        assertNull(repo.currentTokenForTest())
+        assertFalse(repo.hasStoredToken.value)
     }
 
     @Test
