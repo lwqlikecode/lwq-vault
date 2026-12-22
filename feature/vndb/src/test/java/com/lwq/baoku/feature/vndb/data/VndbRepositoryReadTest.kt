@@ -661,7 +661,7 @@ class VndbRepositoryReadTest {
     }
 
     @Test
-    fun clearAccountReportsStoreFailureButStillDropsMemoryState() = runBlocking {
+    fun clearAccountReportsStoreFailureKeepsStoredTokenEntryForRetry() = runBlocking {
         val remote = FakeRemote()
         val store = FakeStore("old-token")
         val repo = VndbRepository(remote, store)
@@ -673,7 +673,15 @@ class VndbRepositoryReadTest {
         assertEquals("old-token", store.value)
         assertTrue(repo.session.value is AccountSession.LoggedOut)
         assertNull(repo.currentTokenForTest())
+        assertTrue(repo.hasStoredToken.value)
+        assertNull(repo.labels.value)
+
+        store.clearResult = true
+        assertTrue(repo.clearAccount())
+        assertNull(store.value)
         assertFalse(repo.hasStoredToken.value)
+        assertTrue(repo.session.value is AccountSession.LoggedOut)
+        assertNull(repo.currentTokenForTest())
         assertNull(repo.labels.value)
     }
 

@@ -181,7 +181,7 @@ class VndbRepository internal constructor(
                 storageMutex.withLock {
                     val cleared = tokenStore.clear()
                     synchronized(stateLock) {
-                        clearAccountMemoryLocked()
+                        clearAccountMemoryLocked(storedTokenMayRemain = !cleared)
                     }
                     cleared
                 }
@@ -189,10 +189,10 @@ class VndbRepository internal constructor(
         }
     }
 
-    private fun clearAccountMemoryLocked() {
+    private fun clearAccountMemoryLocked(storedTokenMayRemain: Boolean = false) {
         epoch += 1
         tokenCache.set(null)
-        _hasStoredToken.value = false
+        _hasStoredToken.value = storedTokenMayRemain
         sessionStore.clear()
         clearPersonalCachesLocked()
     }
