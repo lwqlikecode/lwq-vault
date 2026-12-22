@@ -117,6 +117,11 @@ class VndbDetailViewModel(
     fun openEdit() {
         val current = repository.session.value as? AccountSession.LoggedIn ?: return
         if (!current.account.access.canWrite) return
+        // 过期基线可能早于上次已确认的写回：必须先重新读取，拒绝基于旧快照打开编辑。
+        if (vnId in repository.staleVnIds.value) {
+            message = "个人状态已过期，请先重新读取"
+            return
+        }
         val table = repository.labels.value
         if (table == null) {
             message = "标签表加载失败，请重试"
@@ -330,7 +335,7 @@ fun VndbDetailScreen(
                                 LwqButton(
                                     onClick = vm::openEdit,
                                     label = "编辑收藏",
-                                    enabled = baselineLoaded && labels != null,
+                                    enabled = baselineLoaded && labels != null && vnId !in staleIds,
                                     modifier = Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp),
                                 )
                             }

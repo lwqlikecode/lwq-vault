@@ -700,4 +700,73 @@ class VndbDetailViewModelTest {
         assertTrue(repo.mine.value.isEmpty())
         assertEquals(1, remote.patchCalls.size)
     }
+
+    @Test
+    fun dismissedRefreshFailedRejectsStaleReopenUntilReadOnlyRefreshRestoresEditing() {
+        val remote = FakeRemote()
+        val (repo, vm) = personalLoaded(remote)
+        vm.openEdit()
+        val edited = FavoriteDraft(statusId = 2, otherIds = emptySet(), voteText = "9.0")
+        vm.onDraftChanged(edited)
+        remote.baselineHandler = { _, _ -> throw VndbError.NetworkFailure(NetworkFailureKind.Timeout) }
+
+        // save → WrittenUnverified：204 已确认但重读失败，进入 RefreshFailed。
+        vm.save()
+        awaitUntil("save unverified to reach RefreshFailed") { vm.editState is EditState.RefreshFailed }
+        assertEquals(EditState.RefreshFailed(edited), vm.editState)
+        assertEquals(1, remote.patchCalls.size)
+        assertTrue("v17" in repo.staleVnIds.value)
+        assertEquals(oldBaseline, repo.baselines.value["v17"])
+
+        // 关闭 RefreshFailed：保留 stale 标记与旧 baseline。
+        vm.dismissEdit()
+        assertEquals(EditState.Closed, vm.editState)
+        assertTrue("v17" in repo.staleVnIds.value)
+        assertEquals(oldBaseline, repo.baselines.value["v17"])
+
+        // 旧实现会基于旧 baseline 重新进入 Editing；正确行为是拒绝并提示先重新读取。
+        vm.openEdit()
+        assertEquals("个人状态已过期，请先重新读取", vm.message)
+        assertEquals(EditState.Closed, vm.editState)
+
+        // 被拒后即使模拟用户改草稿并保存，也不得发起第二次 PATCH。
+        vm.onDraftChanged(FavoriteDraft(statusId = 2, otherIds = setOf(5), voteText = "9.5"))
+        vm.save()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(EditState.Closed, vm.editState)
+        assertEquals("拒绝后不得再 PATCH", 1, remote.patchCalls.size)
+        assertEquals(oldBaseline, repo.baselines.value["v17"])
+        assertTrue("v17" in repo.staleVnIds.value)
+
+        // 只读刷新（loadPersonal → loadBaseline）成功：清 stale、换入服务端新 baseline。
+        remote.baselineHandler = { _, _ -> refreshed }
+        vm.loadPersonal()
+        awaitUntil("read-only refresh clears stale") {
+            !vm.loadingPersonal && "v17" !in repo.staleVnIds.value &&
+                repo.baselines.value["v17"] == refreshed
+        }
+        assertNull(vm.labelsError)
+        assertNull(vm.baselineError)
+        assertEquals(refreshed, repo.baselines.value["v17"])
+        assertTrue(repo.staleVnIds.value.isEmpty())
+        assertEquals("只读刷新不发 PATCH", 1, remote.patchCalls.size)
+
+        // 刷新后 openEdit 重新可用：草稿来自新 baseline（status=2, vote 9.0）。
+        vm.openEdit()
+        assertEquals(
+            EditState.Editing(FavoriteDraft(statusId = 2, otherIds = emptySet(), voteText = "9.0")),
+            vm.editState,
+        )
+        assertNull(vm.message)
+
+        // 基于新 baseline 的编辑可正常保存提交。
+        vm.onDraftChanged(FavoriteDraft(statusId = 2, otherIds = setOf(5), voteText = "9.5"))
+        vm.save()
+        awaitUntil("recovered save to commit") { vm.editState == EditState.Closed && vm.message == "已保存" }
+        assertEquals("已保存", vm.message)
+        assertEquals(2, remote.patchCalls.size)
+        assertEquals(refreshed, repo.baselines.value["v17"])
+        assertTrue(repo.staleVnIds.value.isEmpty())
+        assertEquals(1L, repo.writeVersion.value)
+    }
 }
