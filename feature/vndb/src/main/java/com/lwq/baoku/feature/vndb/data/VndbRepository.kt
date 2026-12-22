@@ -74,6 +74,7 @@ class VndbRepository internal constructor(
     private var epoch = 0L
     private var mineAttempt = 0L
     private var mineContinuation: MineContinuation? = null
+    private val baselineRevisions = HashMap<String, Long>()
     private val tokenCache = AtomicReference<String?>(null)
     private val writeInFlight = AtomicBoolean(false)
 
@@ -204,6 +205,7 @@ class VndbRepository internal constructor(
         _staleVnIds.value = emptySet()
         mineContinuation = null
         mineAttempt += 1
+        baselineRevisions.clear()
     }
 
     private fun loggedInLocked(): AccountSession.LoggedIn? =
@@ -214,6 +216,12 @@ class VndbRepository internal constructor(
 
     private fun isMineAttemptCurrentLocked(generation: Long, attempt: Long): Boolean =
         mineAttempt == attempt && isLoggedGenerationCurrentLocked(generation)
+
+    private fun baselineRevisionLocked(vnId: String): Long = baselineRevisions[vnId] ?: 0L
+
+    private fun bumpBaselineRevisionLocked(vnId: String) {
+        baselineRevisions[vnId] = baselineRevisionLocked(vnId) + 1
+    }
 
     private suspend fun <T> publicCall(block: suspend () -> T): VndbOutcome<T> {
         val generation = synchronized(stateLock) { sessionStore.currentGeneration() }
@@ -373,10 +381,12 @@ class VndbRepository internal constructor(
     suspend fun loadBaseline(vnId: String): VndbOutcome<ListBaseline?> {
         if (!VndbRoutes.isValidVnId(vnId)) return VndbOutcome.Failure(VndbError.InvalidInput)
         lateinit var logged: AccountSession.LoggedIn
+        var revision = 0L
         synchronized(stateLock) {
             val current = loggedInLocked() ?: return VndbOutcome.Failure(VndbError.Unauthorized)
             if (!current.account.access.canRead) return VndbOutcome.Failure(VndbError.Forbidden)
             logged = current
+            revision = baselineRevisionLocked(vnId)
         }
         val generation = logged.generation
         val baseline = try {
@@ -391,7 +401,7 @@ class VndbRepository internal constructor(
             }
         }
         return synchronized(stateLock) {
-            if (!isLoggedGenerationCurrentLocked(generation)) {
+            if (!isLoggedGenerationCurrentLocked(generation) || baselineRevisionLocked(vnId) != revision) {
                 VndbOutcome.Stale
             } else {
                 _baselines.value = _baselines.value + (vnId to baseline)
@@ -440,49 +450,58 @@ class VndbRepository internal constructor(
                     }
                 }
             }
-            synchronized(stateLock) {
-                if (!isLoggedGenerationCurrentLocked(generation)) return VndbOutcome.Stale
-            }
-            val refreshed = try {
-                remote.baseline(logged.account.auth.id, vnId)
-            } catch (error: VndbError) {
-                return synchronized(stateLock) {
-                    if (!isLoggedGenerationCurrentLocked(generation)) {
-                        VndbOutcome.Stale
-                    } else {
-                        _staleVnIds.value = _staleVnIds.value + vnId
-                        VndbOutcome.Success(WriteResult.WrittenUnverified)
+            // 204 已确认写入：重读与收尾不可取消，避免调用方取消后留下看似已确认的旧基线。
+            return withContext(NonCancellable) {
+                synchronized(stateLock) {
+                    if (!isLoggedGenerationCurrentLocked(generation)) return@withContext VndbOutcome.Stale
+                }
+                val refreshed = try {
+                    remote.baseline(logged.account.auth.id, vnId)
+                } catch (error: VndbError) {
+                    return@withContext synchronized(stateLock) {
+                        if (!isLoggedGenerationCurrentLocked(generation)) {
+                            VndbOutcome.Stale
+                        } else {
+                            bumpBaselineRevisionLocked(vnId)
+                            _staleVnIds.value = _staleVnIds.value + vnId
+                            VndbOutcome.Success(WriteResult.WrittenUnverified)
+                        }
                     }
                 }
-            }
-            return synchronized(stateLock) {
-                when {
-                    !isLoggedGenerationCurrentLocked(generation) -> VndbOutcome.Stale
-                    refreshed == null -> {
-                        _staleVnIds.value = _staleVnIds.value + vnId
-                        VndbOutcome.Success(WriteResult.WrittenUnverified)
-                    }
-                    else -> {
-                        _baselines.value = _baselines.value + (vnId to refreshed)
-                        _staleVnIds.value = _staleVnIds.value - vnId
-                        _writeVersion.value = _writeVersion.value + 1
-                        if (baseline == null) {
-                            _mineStale.value = true
-                        } else {
-                            _mine.value = _mine.value.map { entry ->
-                                if (entry.id == vnId) {
-                                    entry.copy(
-                                        vote = refreshed.vote,
-                                        labels = refreshed.labels,
-                                        lastmod = refreshed.lastmod,
-                                        voted = refreshed.voted,
-                                    )
-                                } else {
-                                    entry
+                synchronized(stateLock) {
+                    when {
+                        !isLoggedGenerationCurrentLocked(generation) -> VndbOutcome.Stale
+                        refreshed == null -> {
+                            bumpBaselineRevisionLocked(vnId)
+                            _staleVnIds.value = _staleVnIds.value + vnId
+                            VndbOutcome.Success(WriteResult.WrittenUnverified)
+                        }
+                        else -> {
+                            bumpBaselineRevisionLocked(vnId)
+                            _baselines.value = _baselines.value + (vnId to refreshed)
+                            _staleVnIds.value = _staleVnIds.value - vnId
+                            _writeVersion.value = _writeVersion.value + 1
+                            // 已提交的写回优先于任何写前发起的列表加载或续读。
+                            mineAttempt += 1
+                            mineContinuation = null
+                            if (baseline == null) {
+                                _mineStale.value = true
+                            } else {
+                                _mine.value = _mine.value.map { entry ->
+                                    if (entry.id == vnId) {
+                                        entry.copy(
+                                            vote = refreshed.vote,
+                                            labels = refreshed.labels,
+                                            lastmod = refreshed.lastmod,
+                                            voted = refreshed.voted,
+                                        )
+                                    } else {
+                                        entry
+                                    }
                                 }
                             }
+                            VndbOutcome.Success(WriteResult.Committed(refreshed))
                         }
-                        VndbOutcome.Success(WriteResult.Committed(refreshed))
                     }
                 }
             }
@@ -493,6 +512,7 @@ class VndbRepository internal constructor(
 
     fun markBaselineStale(vnId: String) {
         synchronized(stateLock) {
+            bumpBaselineRevisionLocked(vnId)
             _staleVnIds.value = _staleVnIds.value + vnId
         }
     }
