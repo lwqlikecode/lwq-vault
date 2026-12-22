@@ -517,6 +517,62 @@ class VndbRepository internal constructor(
         }
     }
 
+    /** 写回已确认但重读失败后的“只重读”入口：不发送 PATCH，也不重复保存。 */
+    suspend fun confirmReread(vnId: String): VndbOutcome<ListBaseline?> {
+        if (!VndbRoutes.isValidVnId(vnId)) return VndbOutcome.Failure(VndbError.InvalidInput)
+        lateinit var logged: AccountSession.LoggedIn
+        var generation = 0L
+        synchronized(stateLock) {
+            val current = loggedInLocked() ?: return VndbOutcome.Failure(VndbError.Unauthorized)
+            if (!current.account.access.canRead) return VndbOutcome.Failure(VndbError.Forbidden)
+            logged = current
+            generation = sessionStore.currentGeneration()
+        }
+        return try {
+            val refreshed = remote.baseline(logged.account.auth.id, vnId)
+            synchronized(stateLock) {
+                when {
+                    !isLoggedGenerationCurrentLocked(generation) -> VndbOutcome.Stale
+                    refreshed == null -> {
+                        _staleVnIds.value = _staleVnIds.value + vnId
+                        VndbOutcome.Success(null)
+                    }
+                    else -> {
+                        val wasInList = _baselines.value[vnId] != null
+                        _baselines.value = _baselines.value + (vnId to refreshed)
+                        _staleVnIds.value = _staleVnIds.value - vnId
+                        _writeVersion.value = _writeVersion.value + 1
+                        if (wasInList) {
+                            _mine.value = _mine.value.map { entry ->
+                                if (entry.id == vnId) {
+                                    entry.copy(
+                                        vote = refreshed.vote,
+                                        labels = refreshed.labels,
+                                        lastmod = refreshed.lastmod,
+                                        voted = refreshed.voted,
+                                    )
+                                } else {
+                                    entry
+                                }
+                            }
+                        } else {
+                            _mineStale.value = true
+                        }
+                        VndbOutcome.Success(refreshed)
+                    }
+                }
+            }
+        } catch (error: VndbError) {
+            synchronized(stateLock) {
+                if (!isLoggedGenerationCurrentLocked(generation)) {
+                    VndbOutcome.Stale
+                } else {
+                    VndbOutcome.Failure(error)
+                }
+            }
+        }
+    }
+
     suspend fun loadCover(url: String): ByteArray? = withContext(Dispatchers.IO) {
         coverCache.get(url) ?: coverLoader.load(url)?.also { coverCache.put(url, it) }
     }
