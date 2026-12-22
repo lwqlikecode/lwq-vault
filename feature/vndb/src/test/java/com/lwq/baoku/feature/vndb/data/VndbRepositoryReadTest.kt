@@ -311,24 +311,26 @@ class VndbRepositoryReadTest {
     fun initializeOldReadCannotOverwriteSuccessfulVerification() = runBlocking {
         val remote = FakeRemote()
         val store = FakeStore("old-token")
-        val readGate = CountDownLatch(1)
-        store.readGate = readGate
+        val oldAuthEntered = CompletableDeferred<Unit>()
+        val oldAuthGate = CompletableDeferred<Unit>()
         remote.authHandler = { token ->
             if (token == "new-token") {
                 AuthInfo("u-new", "new_user", listOf("listread", "listwrite"))
             } else {
+                oldAuthEntered.complete(Unit)
+                oldAuthGate.await()
                 AuthInfo("u-old", "old_user", listOf("listread", "listwrite"))
             }
         }
         val repo = VndbRepository(remote, store)
         val init = async(Dispatchers.Default) { repo.initialize() }
         try {
-            withTimeout(5_000) { store.readEntered.await() }
+            withTimeout(5_000) { oldAuthEntered.await() }
             val saved = repo.verifyAndSave("new-token")
             assertTrue(saved is VndbOutcome.Success)
             assertEquals("new-token", repo.currentTokenForTest())
         } finally {
-            readGate.countDown()
+            oldAuthGate.complete(Unit)
         }
         withTimeout(5_000) { init.await() }
 
@@ -569,6 +571,45 @@ class VndbRepositoryReadTest {
         assertTrue(repo.mine.value.isEmpty())
         assertTrue(repo.baselines.value.isEmpty())
         assertNull(store.value)
+    }
+
+    @Test
+    fun initializeDuringPendingDiskClearDoesNotResurrectAccount() = runBlocking {
+        val remote = FakeRemote()
+        val store = FakeStore(null)
+        val repo = VndbRepository(remote, store)
+        remote.authHandler = { AuthInfo("u-old", "old_user", listOf("listread", "listwrite")) }
+        assertTrue(repo.verifyAndSave("old-token") is VndbOutcome.Success)
+        val clearGate = CountDownLatch(1)
+        val readGate = CountDownLatch(1)
+        store.clearGate = clearGate
+        val clear = async(Dispatchers.Default) { repo.clearAccount() }
+        try {
+            withTimeout(5_000) { store.clearEntered.await() }
+            assertTrue(repo.session.value is AccountSession.LoggedOut)
+            assertNull(repo.currentTokenForTest())
+            assertFalse(repo.hasStoredToken.value)
+            assertEquals("old-token", store.value)
+
+            store.readGate = readGate
+            val init = async(Dispatchers.Default) { repo.initialize() }
+            try {
+                withTimeoutOrNull(500) { store.readEntered.await() }
+            } finally {
+                clearGate.countDown()
+            }
+            assertTrue(withTimeout(5_000) { clear.await() })
+            readGate.countDown()
+            withTimeout(5_000) { init.await() }
+
+            assertTrue(repo.session.value is AccountSession.LoggedOut)
+            assertNull(repo.currentTokenForTest())
+            assertFalse(repo.hasStoredToken.value)
+            assertNull(store.value)
+        } finally {
+            clearGate.countDown()
+            readGate.countDown()
+        }
     }
 
     @Test

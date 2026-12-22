@@ -91,8 +91,12 @@ class VndbRepository internal constructor(
     }
 
     private suspend fun runInitialize() {
-        val startEpoch = synchronized(stateLock) { epoch }
-        val stored = withContext(Dispatchers.IO) { tokenStore.read() }
+        val (startEpoch, stored) = withContext(Dispatchers.IO) {
+            storageMutex.withLock {
+                val lockedEpoch = synchronized(stateLock) { epoch }
+                lockedEpoch to tokenStore.read()
+            }
+        }
         val token = synchronized(stateLock) {
             if (epoch != startEpoch) return
             _hasStoredToken.value = stored != null
