@@ -10,18 +10,24 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+interface VndbTokenPersistence {
+    fun read(): String?
+    fun write(token: String): Boolean
+    fun clear(): Boolean
+}
+
 class VndbTokenStore internal constructor(
     private val prefs: SharedPreferences,
     private val cipherFactory: TokenCipherFactory,
-) {
-    fun read(): String? = try {
+) : VndbTokenPersistence {
+    override fun read(): String? = try {
         val blob = prefs.getString(KEY_BLOB, null) ?: return null
         VndbTokenEnvelope.open(blob, cipherFactory)
     } catch (_: Exception) {
         null
     }
 
-    fun write(token: String): Boolean {
+    override fun write(token: String): Boolean {
         if (token.isBlank()) return false
         return try {
             val blob = VndbTokenEnvelope.seal(token, cipherFactory)
@@ -31,7 +37,7 @@ class VndbTokenStore internal constructor(
         }
     }
 
-    fun clear(): Boolean = try {
+    override fun clear(): Boolean = try {
         prefs.edit().remove(KEY_BLOB).commit()
     } catch (_: Exception) {
         false
