@@ -1,6 +1,6 @@
 # lwq的宝库
 
-安卓待办 + 日历应用。支持 Material 3、MIUIX 和 Blue Archive 三种界面风格，目前主要在 Android 17 真机上开发和验证。
+安卓个人工具箱，里面有待办、日历、语料库和 VNDB 作品库。支持 Material 3、MIUIX 和 Blue Archive 三种界面风格，目前主要在 Android 17 真机上开发和验证。
 
 ## 下载
 
