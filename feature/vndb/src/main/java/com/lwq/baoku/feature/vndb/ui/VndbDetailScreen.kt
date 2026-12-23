@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -29,8 +30,10 @@ import com.lwq.baoku.feature.vndb.data.WriteResult
 import com.lwq.baoku.feature.vndb.domain.EditEvent
 import com.lwq.baoku.feature.vndb.domain.EditState
 import com.lwq.baoku.feature.vndb.domain.FavoriteDraft
+import com.lwq.baoku.feature.vndb.domain.displayTitle
 import com.lwq.baoku.feature.vndb.domain.groupTags
 import com.lwq.baoku.feature.vndb.domain.reduceEdit
+import com.lwq.baoku.feature.vndb.domain.secondaryTitle
 import com.lwq.baoku.feature.vndb.domain.voteToUi
 import kotlinx.coroutines.launch
 
@@ -225,6 +228,7 @@ fun VndbDetailScreen(
 ) {
     val tokens = LocalLwqTokens.current
     val session by repository.session.collectAsStateWithLifecycle()
+    var showReviews by remember { mutableStateOf(false) }
     val baselines by repository.baselines.collectAsStateWithLifecycle()
     val labels by repository.labels.collectAsStateWithLifecycle()
     val staleIds by repository.staleVnIds.collectAsStateWithLifecycle()
@@ -255,15 +259,18 @@ fun VndbDetailScreen(
             }
             else -> {
                 val detail = vm.detail!!
+                val displayTitle = detail.displayTitle()
                 VndbCover(
                     cover = detail.image,
-                    title = detail.title,
+                    title = displayTitle,
                     repository = repository,
                     modifier = Modifier.fillMaxWidth().height(220.dp),
                 )
                 Spacer(Modifier.height(tokens.spacing.medium))
-                LwqText(detail.title)
-                detail.alttitle?.let { LwqText(it, color = tokens.colors.textSecondary) }
+                LwqText(displayTitle)
+                secondaryTitle(displayTitle, detail.alttitle)?.let {
+                    LwqText(it, color = tokens.colors.textSecondary)
+                }
                 LwqText(
                     "评分 ${detail.rating ?: "暂无"} · ${detail.votecount ?: 0} 人评分" +
                         (detail.released?.let { " · $it" } ?: ""),
@@ -277,6 +284,8 @@ fun VndbDetailScreen(
                     Spacer(Modifier.height(tokens.spacing.medium))
                     LwqText(it)
                 }
+                Spacer(Modifier.height(tokens.spacing.medium))
+                VndbGallery(detail.screenshots, displayTitle, repository)
                 Spacer(Modifier.height(tokens.spacing.medium))
                 val groups = groupTags(detail.tags)
                 if (groups.visible.isNotEmpty()) {
@@ -350,8 +359,18 @@ fun VndbDetailScreen(
                     }
                     vm.message?.let { LwqText(it, color = tokens.colors.textSecondary) }
                 }
+                Spacer(Modifier.height(tokens.spacing.medium))
+                LwqCard {
+                    LwqText("评论", color = tokens.colors.textSecondary)
+                    LwqText("评测与评论由 VNDB 网站提供")
+                    Spacer(Modifier.height(tokens.spacing.small))
+                    LwqButton(onClick = { showReviews = true }, label = "查看评论")
+                }
             }
         }
+    }
+    if (showReviews) {
+        VndbReviewsDialog(vnId = vnId, onDismiss = { showReviews = false })
     }
     VndbEditSheet(
         visible = vm.editState !is EditState.Closed && vm.editState !is EditState.Succeeded,

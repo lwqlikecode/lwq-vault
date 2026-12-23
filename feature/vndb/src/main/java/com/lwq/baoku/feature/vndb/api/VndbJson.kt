@@ -57,6 +57,11 @@ object VndbJson {
         return get(name) as? Boolean ?: fail()
     }
 
+    private fun JSONObject.optionalBooleanOrNull(name: String): Boolean? {
+        if (!has(name) || isNull(name)) return null
+        return get(name) as? Boolean ?: fail()
+    }
+
     private fun integer(value: Any?): Int? = when (value) {
         is Int -> value
         is Long -> if (value in Int.MIN_VALUE..Int.MAX_VALUE) value.toInt() else null
@@ -65,6 +70,11 @@ object VndbJson {
 
     private fun JSONObject.requiredArray(name: String): JSONArray {
         if (!has(name) || isNull(name)) fail()
+        return get(name) as? JSONArray ?: fail()
+    }
+
+    private fun JSONObject.optionalArray(name: String): JSONArray? {
+        if (!has(name) || isNull(name)) return null
         return get(name) as? JSONArray ?: fail()
     }
 
@@ -104,6 +114,25 @@ object VndbJson {
         }
     }
 
+    private fun JSONObject.titles(): List<VnTitle> = optionalArray("titles")?.objects()?.map { row ->
+        VnTitle(
+            lang = row.optionalString("lang"),
+            title = row.requiredString("title"),
+            latin = row.optionalString("latin"),
+            official = row.optionalBooleanOrNull("official"),
+            main = row.optionalBooleanOrNull("main"),
+        )
+    } ?: emptyList()
+
+    private fun JSONObject.screenshots(): List<VnScreenshot> = optionalArray("screenshots")?.objects()?.map { row ->
+        VnScreenshot(
+            url = row.optionalString("url")?.takeIf { it.isNotBlank() },
+            thumbnail = row.optionalString("thumbnail")?.takeIf { it.isNotBlank() },
+            sexual = sensitiveNumber(row, "sexual"),
+            violence = sensitiveNumber(row, "violence"),
+        )
+    } ?: emptyList()
+
     private fun JSONObject.summary(idOverride: String? = null): VnSummary = VnSummary(
         id = idOverride ?: requiredString("id").also { if (!VnId.matches(it)) fail() },
         title = requiredString("title"),
@@ -112,6 +141,7 @@ object VndbJson {
         rating = optionalDouble("rating"),
         votecount = optionalInt("votecount"),
         image = cover(),
+        titles = titles(),
     )
 
     private fun JSONObject.detail(): VnDetail {
@@ -145,6 +175,8 @@ object VndbJson {
             image = summary.image,
             developers = developers,
             tags = tags,
+            titles = summary.titles,
+            screenshots = screenshots(),
         )
     }
 
@@ -228,7 +260,7 @@ object VndbJson {
         .put("filters", JSONArray().put("search").put("=").put(query))
         .put(
             "fields",
-            "id,title,alttitle,released,rating,votecount,image.url,image.sexual,image.violence",
+            "id,title,alttitle,titles.lang,titles.title,titles.latin,titles.official,titles.main,released,rating,votecount,image.url,image.sexual,image.violence",
         )
         .put("sort", "searchrank")
         .put("results", 20)
@@ -239,7 +271,7 @@ object VndbJson {
         .put("filters", JSONArray().put("id").put("=").put(vnId))
         .put(
             "fields",
-            "id,title,alttitle,released,rating,votecount,length_minutes,description,image.url,image.sexual,image.violence,developers.name,tags.id,tags.name,tags.rating,tags.spoiler",
+            "id,title,alttitle,titles.lang,titles.title,titles.latin,titles.official,titles.main,released,rating,votecount,length_minutes,description,image.url,image.sexual,image.violence,screenshots.url,screenshots.thumbnail,screenshots.sexual,screenshots.violence,developers.name,tags.id,tags.name,tags.rating,tags.spoiler",
         )
         .put("results", 1)
         .put("page", 1)
@@ -249,7 +281,7 @@ object VndbJson {
         .put("user", user)
         .put(
             "fields",
-            "id,vote,labels.id,labels.label,added,lastmod,voted,vn.title,vn.alttitle,vn.released,vn.rating,vn.votecount,vn.image.url,vn.image.sexual,vn.image.violence",
+            "id,vote,labels.id,labels.label,added,lastmod,voted,vn.title,vn.alttitle,vn.titles.lang,vn.titles.title,vn.titles.latin,vn.titles.official,vn.titles.main,vn.released,vn.rating,vn.votecount,vn.image.url,vn.image.sexual,vn.image.violence",
         )
         .put("sort", "lastmod")
         .put("reverse", true)

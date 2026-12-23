@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -266,6 +267,13 @@ fun VndbCover(
     title: String,
     repository: VndbRepository,
     modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    maskedLabel: String = "敏感封面已遮罩",
+    revealLabel: String = "显示封面",
+    failedLabel: String = "封面加载失败",
+    retryLabel: String = "重试封面",
+    placeholderLabel: String = "暂无封面",
+    onClick: (() -> Unit)? = null,
 ) {
     val tokens = LocalLwqTokens.current
     val coverKey = CoverKey(
@@ -284,9 +292,15 @@ fun VndbCover(
         state = state.complete(request, decoded)
     }
     val shape = RoundedCornerShape(tokens.shapes.medium)
+    val imageClick = if (onClick != null && state.slot == CoverSlot.IMAGE) {
+        Modifier.clickable(onClick = onClick)
+    } else {
+        Modifier
+    }
     Box(
         modifier = modifier
             .onSizeChanged { targetSize = it }
+            .then(imageClick)
             .background(tokens.colors.surfaceVariant, shape)
             .border(1.dp, tokens.colors.hairline, shape),
         contentAlignment = Alignment.Center,
@@ -294,11 +308,11 @@ fun VndbCover(
         when (state.slot) {
             CoverSlot.MASK -> {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    LwqText("敏感封面已遮罩", color = tokens.colors.textSecondary)
+                    LwqText(maskedLabel, color = tokens.colors.textSecondary)
                     Spacer(Modifier.height(tokens.spacing.xs))
                     LwqButton(
                         onClick = { state = state.reveal() },
-                        label = "显示封面",
+                        label = revealLabel,
                         modifier = Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp),
                     )
                 }
@@ -307,23 +321,23 @@ fun VndbCover(
                 Image(
                     bitmap = state.bitmap!!.asImageBitmap(),
                     contentDescription = title,
-                    contentScale = ContentScale.Crop,
+                    contentScale = contentScale,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
             CoverSlot.FAILED -> {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    LwqText("封面加载失败", color = tokens.colors.textSecondary)
+                    LwqText(failedLabel, color = tokens.colors.textSecondary)
                     Spacer(Modifier.height(tokens.spacing.xs))
                     LwqButton(
                         onClick = { state = state.retry() },
-                        label = "重试封面",
+                        label = retryLabel,
                         modifier = Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp),
                     )
                 }
             }
             CoverSlot.PLACEHOLDER -> {
-                LwqText("暂无封面", color = tokens.colors.textSecondary)
+                LwqText(placeholderLabel, color = tokens.colors.textSecondary)
             }
         }
     }

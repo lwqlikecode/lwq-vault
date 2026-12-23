@@ -27,6 +27,7 @@ import com.lwq.baoku.feature.vndb.auth.AccountSession
 import com.lwq.baoku.feature.vndb.data.MineLoad
 import com.lwq.baoku.feature.vndb.data.VndbOutcome
 import com.lwq.baoku.feature.vndb.data.VndbRepository
+import com.lwq.baoku.feature.vndb.domain.displayTitle
 import com.lwq.baoku.feature.vndb.domain.voteToUi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -258,12 +259,12 @@ fun VndbMineScreen(
                     LwqCard(modifier = Modifier.clickable { onOpenDetail(entry.id) }) {
                         VndbCover(
                             cover = entry.vn.image,
-                            title = entry.vn.title,
+                            title = entry.vn.displayTitle(),
                             repository = repository,
                             modifier = Modifier.fillMaxWidth().height(120.dp),
                         )
                         Spacer(Modifier.height(tokens.spacing.small))
-                        LwqText(entry.vn.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        LwqText(entry.vn.displayTitle(), maxLines = 2, overflow = TextOverflow.Ellipsis)
                         LwqText(
                             "评分 ${voteToUi(entry.vote).ifEmpty { "未评分" }} · " +
                                 entry.labels.joinToString(" / ") { it.label }.ifEmpty { "无标签" },

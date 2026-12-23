@@ -219,4 +219,86 @@ class VndbJsonTest {
             VndbJson.parseSearchResults("""{"results":[{"id":"v17","title":3}]}""")
         }
     }
+
+    @Test
+    fun newRequestsCarryLanguageTitlesAndScreenshotFields() {
+        val searchFields = JSONObject(VndbJson.searchRequest("x")).getString("fields").split(",")
+        assertTrue(
+            searchFields.containsAll(
+                listOf("titles.lang", "titles.title", "titles.latin", "titles.official", "titles.main"),
+            ),
+        )
+        assertFalse(searchFields.any { it.contains("screenshots") })
+
+        val detailFields = JSONObject(VndbJson.detailRequest("v105")).getString("fields").split(",")
+        assertTrue(
+            detailFields.containsAll(
+                listOf(
+                    "titles.lang",
+                    "titles.title",
+                    "screenshots.url",
+                    "screenshots.thumbnail",
+                    "screenshots.sexual",
+                    "screenshots.violence",
+                ),
+            ),
+        )
+
+        val ulistFields = JSONObject(VndbJson.ulistPageRequest("u12345", 1)).getString("fields").split(",")
+        assertTrue(
+            ulistFields.containsAll(
+                listOf("vn.titles.lang", "vn.titles.title", "vn.titles.latin", "vn.titles.official", "vn.titles.main"),
+            ),
+        )
+        assertFalse(ulistFields.any { it.contains("screenshots") })
+    }
+
+    @Test
+    fun detailParsesTitlesAndScreenshotsAndKeepsOldResponsesCompatible() {
+        val detail = VndbJson.parseDetailResponse(
+            """{"results":[{"id":"v105","title":"Killer Queen","alttitle":"キラークイーン","titles":[{"lang":"ja","title":"キラークイーン","latin":"Killer Queen","official":true,"main":true},{"lang":"en","title":"Killer Queen","latin":null,"official":true,"main":false}],"screenshots":[{"url":"https://t.vndb.org/sf/1.jpg","thumbnail":"https://t.vndb.org/sf.t/1.jpg","sexual":2,"violence":0},{"url":"https://t.vndb.org/sf/2.jpg","thumbnail":null,"sexual":"unknown","violence":null}]}]}""",
+            "v105",
+        )!!
+        assertEquals(2, detail.titles.size)
+        assertEquals("ja", detail.titles[0].lang)
+        assertEquals("キラークイーン", detail.titles[0].title)
+        assertEquals("Killer Queen", detail.titles[0].latin)
+        assertEquals(true, detail.titles[0].main)
+        assertEquals(2, detail.screenshots.size)
+        assertEquals("https://t.vndb.org/sf.t/1.jpg", detail.screenshots[0].thumbnail)
+        assertEquals(2.0, detail.screenshots[0].sexual!!, 0.0)
+        assertTrue(detail.screenshots[1].sexual!!.isNaN())
+        assertNull(detail.screenshots[1].violence)
+
+        val old = VndbJson.parseDetailResponse("""{"results":[{"id":"v17","title":"x"}]}""", "v17")!!
+        assertTrue(old.titles.isEmpty())
+        assertTrue(old.screenshots.isEmpty())
+
+        val search = VndbJson.parseSearchResults(
+            """{"results":[{"id":"v105","title":"Killer Queen","titles":[{"lang":"ja","title":"キラークイーン"}]}]}""",
+        ).single()
+        assertEquals("ja", search.titles.single().lang)
+    }
+
+    @Test
+    fun malformedTitlesAndScreenshotsAreRejected() {
+        assertThrows(VndbError.ParseFailure::class.java) {
+            VndbJson.parseSearchResults("""{"results":[{"id":"v17","title":"x","titles":"bad"}]}""")
+        }
+        assertThrows(VndbError.ParseFailure::class.java) {
+            VndbJson.parseSearchResults("""{"results":[{"id":"v17","title":"x","titles":[{}]}]}""")
+        }
+        assertThrows(VndbError.ParseFailure::class.java) {
+            VndbJson.parseDetailResponse(
+                """{"results":[{"id":"v17","title":"x","screenshots":{}}]}""",
+                "v17",
+            )
+        }
+        assertThrows(VndbError.ParseFailure::class.java) {
+            VndbJson.parseDetailResponse(
+                """{"results":[{"id":"v17","title":"x","screenshots":[{"url":3}]}]}""",
+                "v17",
+            )
+        }
+    }
 }

@@ -1,12 +1,10 @@
 package com.lwq.baoku.core.designsystem.components
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,13 +26,9 @@ private const val BrandLogoAspectRatio = 442f / 199f
  *
  * The generated transparent PNG carries the wordmark, halo and cross as one asset; callers
  * bound it with their layout, and [ContentScale.Fit] plus the heading semantics keep it
- * uncropped and announced as the screen's primary title. The light branch stays fully
- * transparent. On the Blue Archive skin's deep-blue background the dark `#2B2B2B` glyph
- * would lose contrast, so that combination alone gets a small pale-blue rounded plate.
- *
- * Both branches share one outer box: `heightIn(max = 60.dp)` plus the asset's aspect ratio
- * come first, the plate only paints into it, and the padding applies to both so the glyph
- * itself is the same 50dp either way — the plate never changes the mark's height.
+ * uncropped and announced as the screen's primary title. On the Blue Archive skin's
+ * deep-blue background the dark glyph would lose contrast, so that combination uses the
+ * transparent dark-mode asset with a pale glyph instead of painting an opaque plate.
  */
 @Composable
 fun BaBrandLogo(
@@ -43,24 +37,15 @@ fun BaBrandLogo(
 ) {
     val colors = LocalLwqTokens.current.colors
     val onDarkBlueArchive = LocalLwqSkin.current == LwqSkin.BlueArchive && !colors.isLight
+    val logoRes = if (onDarkBlueArchive) R.drawable.ba_app_title_dark else R.drawable.ba_app_title
 
     Box(modifier = modifier, contentAlignment = Alignment.CenterStart) {
         Image(
-            painter = painterResource(R.drawable.ba_app_title),
+            painter = painterResource(logoRes),
             contentDescription = contentDescription,
             modifier = Modifier
                 .heightIn(max = 60.dp)
                 .aspectRatio(BrandLogoAspectRatio)
-                .then(
-                    if (onDarkBlueArchive) {
-                        Modifier.background(
-                            color = BaPalette.LightBlue,
-                            shape = RoundedCornerShape(12.dp),
-                        )
-                    } else {
-                        Modifier
-                    },
-                )
                 .padding(horizontal = 6.dp, vertical = 5.dp)
                 .semantics { heading() },
             alignment = Alignment.CenterStart,

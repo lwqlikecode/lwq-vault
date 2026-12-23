@@ -6,7 +6,10 @@ import com.lwq.baoku.feature.vndb.api.LabelTable
 import com.lwq.baoku.feature.vndb.api.ListBaseline
 import com.lwq.baoku.feature.vndb.api.UlistPatch
 import com.lwq.baoku.feature.vndb.api.UserLabel
+import com.lwq.baoku.feature.vndb.api.VnDetail
+import com.lwq.baoku.feature.vndb.api.VnSummary
 import com.lwq.baoku.feature.vndb.api.VnTag
+import com.lwq.baoku.feature.vndb.api.VnTitle
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -28,6 +31,20 @@ fun CoverInfo?.requiresMask(): Boolean {
         value != null && value.isFinite() && value in 0.0..SensitiveCoverThreshold
     return !(safe(cover.sexual) && safe(cover.violence))
 }
+
+fun preferredVnTitle(fallback: String, titles: List<VnTitle>): String {
+    fun titleIn(lang: String): String? = titles.firstOrNull {
+        it.lang?.equals(lang, ignoreCase = true) == true && it.title.isNotBlank()
+    }?.title
+    return titleIn("ja") ?: titleIn("en") ?: fallback
+}
+
+fun VnSummary.displayTitle(): String = preferredVnTitle(title, titles)
+
+fun VnDetail.displayTitle(): String = preferredVnTitle(title, titles)
+
+fun secondaryTitle(primary: String, alttitle: String?): String? =
+    alttitle?.takeIf { it.isNotBlank() && it != primary }
 
 data class TagGroups(val visible: List<VnTag>, val spoiler: List<VnTag>)
 

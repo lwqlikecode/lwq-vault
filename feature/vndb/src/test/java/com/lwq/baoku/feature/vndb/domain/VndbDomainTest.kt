@@ -7,11 +7,15 @@ import com.lwq.baoku.feature.vndb.api.ListBaseline
 import com.lwq.baoku.feature.vndb.api.ListLabel
 import com.lwq.baoku.feature.vndb.api.UlistPatch
 import com.lwq.baoku.feature.vndb.api.UserLabel
+import com.lwq.baoku.feature.vndb.api.VnDetail
+import com.lwq.baoku.feature.vndb.api.VnSummary
 import com.lwq.baoku.feature.vndb.api.VndbJson
 import com.lwq.baoku.feature.vndb.api.VnTag
+import com.lwq.baoku.feature.vndb.api.VnTitle
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -313,5 +317,48 @@ class VndbDomainTest {
         val groups = groupTags(tags)
         assertEquals(listOf("g1"), groups.visible.map { it.id })
         assertEquals(listOf("g2", "g3", "g4"), groups.spoiler.map { it.id })
+    }
+
+    @Test
+    fun titlePrefersJapaneseThenEnglishThenTopLevelFallback() {
+        val ja = VnTitle("ja", "キラークイーン", "Killer Queen", official = true, main = true)
+        val en = VnTitle("en", "Killer Queen", null, official = true, main = false)
+        assertEquals("キラークイーン", preferredVnTitle("Killer Queen", listOf(en, ja)))
+        assertEquals("Killer Queen", preferredVnTitle("Fallback", listOf(en)))
+        assertEquals("Fallback", preferredVnTitle("Fallback", emptyList()))
+        assertEquals(
+            "日本語",
+            preferredVnTitle(
+                "Fallback",
+                listOf(VnTitle("ja", " ", null), VnTitle("en", "日本語", null)),
+            ),
+        )
+        assertEquals("Fallback", preferredVnTitle("Fallback", listOf(VnTitle("ja", ""))))
+    }
+
+    @Test
+    fun summariesAndDetailsExposePreferredTitleAndSecondaryTitleDeduplicates() {
+        val ja = VnTitle("ja", "キラークイーン", "Killer Queen", official = true, main = true)
+        val summary = VnSummary("v105", "Killer Queen", "キラークイーン", null, null, null, null, listOf(ja))
+        assertEquals("キラークイーン", summary.displayTitle())
+        val detail = VnDetail(
+            id = "v105",
+            title = "Killer Queen",
+            alttitle = "キラークイーン",
+            released = null,
+            rating = null,
+            votecount = null,
+            lengthMinutes = null,
+            description = null,
+            image = null,
+            developers = emptyList(),
+            tags = emptyList(),
+            titles = listOf(ja),
+        )
+        assertEquals("キラークイーン", detail.displayTitle())
+        assertEquals("Killer Queen", secondaryTitle("Fallback", "Killer Queen"))
+        assertNull(secondaryTitle("キラークイーン", "キラークイーン"))
+        assertNull(secondaryTitle("Fallback", "  "))
+        assertNull(secondaryTitle("Fallback", null))
     }
 }

@@ -29,6 +29,8 @@ import com.lwq.baoku.feature.vndb.api.VndbError
 import com.lwq.baoku.feature.vndb.api.userMessage
 import com.lwq.baoku.feature.vndb.data.VndbOutcome
 import com.lwq.baoku.feature.vndb.data.VndbRepository
+import com.lwq.baoku.feature.vndb.domain.displayTitle
+import com.lwq.baoku.feature.vndb.domain.secondaryTitle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -159,20 +161,21 @@ fun VndbSearchScreen(repository: VndbRepository, onBack: () -> Unit, onOpenDetai
             }
             state.results != null -> {
                 state.results!!.forEach { vn ->
+                    val displayTitle = vn.displayTitle()
                     LwqCard(modifier = Modifier.clickable { onOpenDetail(vn.id) }) {
                         VndbCover(
                             cover = vn.image,
-                            title = vn.title,
+                            title = displayTitle,
                             repository = repository,
                             modifier = Modifier.fillMaxWidth().height(140.dp),
                         )
                         Spacer(Modifier.height(tokens.spacing.small))
                         LwqText(
-                            text = vn.title,
+                            text = displayTitle,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        vn.alttitle?.let {
+                        secondaryTitle(displayTitle, vn.alttitle)?.let {
                             LwqText(it, color = tokens.colors.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         LwqText(

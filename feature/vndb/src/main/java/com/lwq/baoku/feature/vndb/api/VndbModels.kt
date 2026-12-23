@@ -12,6 +12,21 @@ data class CoverInfo(
     val violence: Double?,
 )
 
+data class VnTitle(
+    val lang: String?,
+    val title: String,
+    val latin: String? = null,
+    val official: Boolean? = null,
+    val main: Boolean? = null,
+)
+
+data class VnScreenshot(
+    val url: String?,
+    val thumbnail: String?,
+    val sexual: Double?,
+    val violence: Double?,
+)
+
 data class VnSummary(
     val id: String,
     val title: String,
@@ -20,6 +35,7 @@ data class VnSummary(
     val rating: Double?,
     val votecount: Int?,
     val image: CoverInfo?,
+    val titles: List<VnTitle> = emptyList(),
 )
 
 data class VnTag(
@@ -41,6 +57,8 @@ data class VnDetail(
     val image: CoverInfo?,
     val developers: List<String>,
     val tags: List<VnTag>,
+    val titles: List<VnTitle> = emptyList(),
+    val screenshots: List<VnScreenshot> = emptyList(),
 )
 
 data class ListLabel(val id: Int, val label: String)
