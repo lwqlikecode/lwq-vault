@@ -4,14 +4,14 @@
 
 ## 下载
 
-[v0.2.0 调试包](https://github.com/lwqlikecode/lwq-vault/releases/download/v0.2.0/lwq-vault-v0.2.0-debug.apk)
+[v0.3.0 调试包](https://github.com/lwqlikecode/lwq-vault/releases/download/v0.3.0/lwq-vault-v0.3.0-debug.apk)
 
-Android 8.0 及以上，约 16.2 MiB。这个包使用调试签名，主要用来安装测试。
+Android 8.0 及以上，约 16.4 MiB。这个包使用调试签名，主要用来安装测试。
 
 SHA-256：
 
 ```text
-58fa76b1376e5da37573450e431aa889987623178761ba7cf1be5c3b72214bfa
+d3e2f0a43de8cea75d877a8d4ce2721f461952a9f4d820e767d5de0f44a88614
 ```
 
 其他版本和源码包见 [Releases](https://github.com/lwqlikecode/lwq-vault/releases)。
@@ -24,6 +24,9 @@ SHA-256：
 - 语料库：收藏、编辑、复制、删除和清空。
 - 数据：待办与语料可以分别导入、导出；待办支持 WebDAV 手动同步。
 - 设置：主题切换、提醒权限、数据传输和 WebDAV 配置。
+- VNDB：搜索和查看作品详情、预览 CG、查看网站评论；登录后可以读取个人列表并修改收藏状态。
+
+VNDB 的真实账号读写还需要在你自己的设备和账号上验证。
 
 后台自动同步、多账号和端到端加密还没做。已知的限制与待办事项记录在 [BACKLOG.md](BACKLOG.md)。
 
@@ -66,7 +69,7 @@ app\build\outputs\apk\debug\app-debug.apk
 ```text
 app/        应用入口与模块装配
 core/       数据、数据库、提醒、同步、日历和设计系统
-feature/    待办、日历、语料库、工具箱和设置页面
+feature/    待办、日历、语料库、工具箱、VNDB 和设置页面
 spike/      独立验证工程，不参与主应用构建
 gradle/     Gradle Wrapper 与依赖版本
 ```
